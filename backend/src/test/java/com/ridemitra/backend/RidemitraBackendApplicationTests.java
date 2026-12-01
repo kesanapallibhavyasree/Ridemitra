@@ -1,9 +1,15 @@
 package com.ridemitra.backend;
 
+import com.ridemitra.backend.repository.DriverProfileRepository;
+import com.ridemitra.backend.repository.PassengerProfileRepository;
+import com.ridemitra.backend.repository.RefreshTokenRepository;
+import com.ridemitra.backend.repository.UserRepository;
+import com.ridemitra.backend.repository.VehicleRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -16,6 +22,21 @@ class RidemitraBackendApplicationTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private UserRepository userRepository;
+
+    @MockitoBean
+    private PassengerProfileRepository passengerProfileRepository;
+
+    @MockitoBean
+    private DriverProfileRepository driverProfileRepository;
+
+    @MockitoBean
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @MockitoBean
+    private VehicleRepository vehicleRepository;
 
     @Test
     void contextLoads() {
