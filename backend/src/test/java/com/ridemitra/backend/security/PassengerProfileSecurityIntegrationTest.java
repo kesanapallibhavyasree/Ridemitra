@@ -4,6 +4,7 @@ import com.ridemitra.backend.entity.PassengerProfile;
 import com.ridemitra.backend.entity.User;
 import com.ridemitra.backend.entity.enums.UserRole;
 import com.ridemitra.backend.entity.enums.UserStatus;
+import com.ridemitra.backend.repository.AdminActivityLogRepository;
 import com.ridemitra.backend.repository.DriverProfileRepository;
 import com.ridemitra.backend.repository.PassengerProfileRepository;
 import com.ridemitra.backend.repository.RefreshTokenRepository;
@@ -59,6 +60,9 @@ class PassengerProfileSecurityIntegrationTest {
 
     @MockitoBean
     private VehicleRepository vehicleRepository;
+
+    @MockitoBean
+    private AdminActivityLogRepository adminActivityLogRepository;
 
     private User passengerUser;
     private PassengerProfile passengerProfile;

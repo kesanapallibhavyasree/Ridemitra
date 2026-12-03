@@ -115,6 +115,9 @@ public class DriverProfile extends BaseEntity {
     @Column(name = "verified_at")
     private Instant verifiedAt;
 
+    @Column(name = "reviewed_by_admin_id")
+    private Long reviewedByAdminId;
+
     @DecimalMin(value = "0.00", message = "Average rating cannot be negative.")
     @DecimalMax(value = "5.00", message = "Average rating cannot exceed 5.00.")
     @Column(name = "average_rating", precision = 3, scale = 2)
@@ -169,6 +172,12 @@ public class DriverProfile extends BaseEntity {
 
     public void markExpired(String reason) {
         this.verificationStatus = DriverVerificationStatus.EXPIRED;
+        this.verificationRemarks = reason;
+        this.available = false;
+    }
+
+    public void suspend(String reason) {
+        this.verificationStatus = DriverVerificationStatus.SUSPENDED;
         this.verificationRemarks = reason;
         this.available = false;
     }
@@ -347,6 +356,14 @@ public class DriverProfile extends BaseEntity {
 
     public Instant getVerifiedAt() {
         return verifiedAt;
+    }
+
+    public Long getReviewedByAdminId() {
+        return reviewedByAdminId;
+    }
+
+    public void setReviewedByAdminId(Long reviewedByAdminId) {
+        this.reviewedByAdminId = reviewedByAdminId;
     }
 
     public BigDecimal getAverageRating() {

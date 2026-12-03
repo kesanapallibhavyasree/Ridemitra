@@ -214,37 +214,6 @@ public class DriverVehicleService {
     }
 
     private VehicleResponse toResponse(Vehicle vehicle) {
-        LocalDate today = LocalDate.now();
-        List<String> expired = vehicle.getExpiredDocuments(today);
-
-        return new VehicleResponse(
-                vehicle.getId(),
-                vehicle.getDriverProfile().getId(),
-                vehicle.getRegistrationNumber(),
-                vehicle.getManufacturer(),
-                vehicle.getModel(),
-                vehicle.getManufacturingYear(),
-                vehicle.getVehicleCategory(),
-                vehicle.getPassengerCapacityExclDriver(),
-                vehicle.getAllowedRideMitraCapacity(),
-                vehicle.getLuggageCapacityBags(),
-                vehicle.getVehicleFrontImageUrl(),
-                vehicle.getVehicleRearImageUrl(),
-                vehicle.getRcNumber(),
-                vehicle.getRcDocumentUrl(),
-                vehicle.getInsurancePolicyNumber(),
-                vehicle.getInsuranceExpiryDate(),
-                vehicle.getInsuranceDocumentUrl(),
-                vehicle.getPucExpiryDate(),
-                vehicle.getPucDocumentUrl(),
-                vehicle.getFitnessExpiryDate(),
-                vehicle.getFitnessDocumentUrl(),
-                vehicle.getCommercialPermitExpiryDate(),
-                vehicle.getCommercialPermitDocumentUrl(),
-                !expired.isEmpty(),
-                expired,
-                vehicle.getCreatedAt(),
-                vehicle.getUpdatedAt()
-        );
+        return VehicleResponse.from(vehicle, LocalDate.now());
     }
 }

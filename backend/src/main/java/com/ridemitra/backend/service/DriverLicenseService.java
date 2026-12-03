@@ -104,16 +104,6 @@ public class DriverLicenseService {
     }
 
     private DriverLicenseResponse toResponse(DriverProfile profile) {
-        return new DriverLicenseResponse(
-                profile.getId(),
-                profile.getLicenseNumber(),
-                profile.getLicenseCategory(),
-                profile.getLicenseIssueDate(),
-                profile.getLicenseExpiryDate(),
-                profile.getLicenseFrontDocumentUrl(),
-                profile.getLicenseBackDocumentUrl(),
-                profile.isLicenseExpired(LocalDate.now()),
-                profile.getVerificationStatus()
-        );
+        return DriverLicenseResponse.from(profile, LocalDate.now());
     }
 }

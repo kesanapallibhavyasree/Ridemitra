@@ -7,6 +7,7 @@ import com.ridemitra.backend.entity.enums.DriverVerificationStatus;
 import com.ridemitra.backend.entity.enums.UserRole;
 import com.ridemitra.backend.entity.enums.UserStatus;
 import com.ridemitra.backend.entity.enums.VehicleCategory;
+import com.ridemitra.backend.repository.AdminActivityLogRepository;
 import com.ridemitra.backend.repository.DriverProfileRepository;
 import com.ridemitra.backend.repository.PassengerProfileRepository;
 import com.ridemitra.backend.repository.RefreshTokenRepository;
@@ -65,6 +66,9 @@ class DriverControllerSecurityIntegrationTest {
 
     @MockitoBean
     private VehicleRepository vehicleRepository;
+
+    @MockitoBean
+    private AdminActivityLogRepository adminActivityLogRepository;
 
     private User driverUser;
     private DriverProfile driverProfile;

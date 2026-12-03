@@ -1,5 +1,6 @@
 package com.ridemitra.backend;
 
+import com.ridemitra.backend.repository.AdminActivityLogRepository;
 import com.ridemitra.backend.repository.DriverProfileRepository;
 import com.ridemitra.backend.repository.PassengerProfileRepository;
 import com.ridemitra.backend.repository.RefreshTokenRepository;
@@ -37,6 +38,9 @@ class RidemitraBackendApplicationTests {
 
     @MockitoBean
     private VehicleRepository vehicleRepository;
+
+    @MockitoBean
+    private AdminActivityLogRepository adminActivityLogRepository;
 
     @Test
     void contextLoads() {
