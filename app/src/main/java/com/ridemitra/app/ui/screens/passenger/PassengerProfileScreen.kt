@@ -71,6 +71,7 @@ fun PassengerProfileScreen(
     userProfile: UserProfile = UserProfile(),
     onSwitchRole: () -> Unit,
     onManageEmergencyContacts: () -> Unit,
+    onLogout: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -398,6 +399,16 @@ fun PassengerProfileScreen(
                 borderColor = RoyalBlue,
                 textColor = RoyalBlue
             )
+
+            if (onLogout != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                RideMitraOutlinedButton(
+                    text = "Sign Out",
+                    onClick = onLogout,
+                    borderColor = Color(0xFFDC2626),
+                    textColor = Color(0xFFDC2626)
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

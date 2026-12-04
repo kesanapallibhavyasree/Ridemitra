@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,8 @@ fun FareBreakdownScreen(
     fare: FareEstimate,
     onProceedToConfirmation: () -> Unit,
     onBackClick: () -> Unit,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -302,12 +305,32 @@ fun FareBreakdownScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            RideMitraButton(
-                text = "Pay 10% Advance (₹${fare.roundedAdvanceDeposit}) & Confirm",
-                onClick = onProceedToConfirmation,
-                gradient = PrimaryGradient,
-                trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
-            )
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            if (isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = PrimaryNavy)
+                }
+            } else {
+                RideMitraButton(
+                    text = "Pay 10% Advance (₹${fare.roundedAdvanceDeposit}) & Confirm",
+                    onClick = onProceedToConfirmation,
+                    gradient = PrimaryGradient,
+                    trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

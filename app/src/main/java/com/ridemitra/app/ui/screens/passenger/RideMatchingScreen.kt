@@ -83,6 +83,7 @@ fun RideMatchingScreen(
     rideType: RideOptionType,
     onMatchFound: () -> Unit,
     onCancelMatching: () -> Unit,
+    onStartMatching: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var matchProgressStage by remember { mutableStateOf("Scanning airport arrival terminal...") }
@@ -99,14 +100,19 @@ fun RideMatchingScreen(
     }
 
     LaunchedEffect(Unit) {
-        delay(1200)
-        matchProgressStage = "Evaluating route proximity to ${destination.name}..."
-        delay(1200)
-        matchProgressStage = "Verifying vehicle N-1 seat capacity..."
-        delay(1100)
-        matchProgressStage = "Match evaluated successfully!"
-        delay(500)
-        onMatchFound()
+        if (onStartMatching != null) {
+            matchProgressStage = "Querying RideMitra matching engine..."
+            onStartMatching()
+        } else {
+            delay(1200)
+            matchProgressStage = "Evaluating route proximity to ${destination.name}..."
+            delay(1200)
+            matchProgressStage = "Verifying vehicle N-1 seat capacity..."
+            delay(1100)
+            matchProgressStage = "Match evaluated successfully!"
+            delay(500)
+            onMatchFound()
+        }
     }
 
     Column(

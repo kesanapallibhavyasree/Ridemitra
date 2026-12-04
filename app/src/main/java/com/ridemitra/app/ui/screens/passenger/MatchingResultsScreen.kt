@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridemitra.app.data.remote.dto.RideMatchItemResponse
+import com.ridemitra.app.data.remote.dto.RideMatchResponse
 import com.ridemitra.app.domain.model.Airport
 import com.ridemitra.app.domain.model.CoPassenger
 import com.ridemitra.app.domain.model.Destination
@@ -82,9 +85,18 @@ fun MatchingResultsScreen(
     onProceedToVehicleDetails: () -> Unit,
     onSwitchToSoloAlternative: () -> Unit,
     onBackClick: () -> Unit,
+    backendMatches: RideMatchResponse? = null,
+    selectedMatchItem: RideMatchItemResponse? = null,
+    onSelectMatchItem: (RideMatchItemResponse) -> Unit = {},
+    matchErrorMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val allBackendItems = remember(backendMatches) {
+        if (backendMatches == null) emptyList()
+        else backendMatches.matches + backendMatches.alternatives
+    }
+    val usingBackend = backendMatches != null
 
     Column(
         modifier = modifier
@@ -103,6 +115,152 @@ fun MatchingResultsScreen(
                 .verticalScroll(scrollState)
                 .padding(16.dp)
         ) {
+            if (usingBackend) {
+                if (!matchErrorMessage.isNullOrBlank()) {
+                    RideMitraCard(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        backgroundColor = Color(0xFFFEF2F2),
+                        borderColor = Color(0xFFFECACA),
+                        elevation = 1.dp
+                    ) {
+                        Text(
+                            text = matchErrorMessage,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFFDC2626),
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                    }
+                }
+
+                if (allBackendItems.isEmpty()) {
+                    RideMitraCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        elevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No Scheduled Rides Available",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryNavy
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = backendMatches?.summaryMessage
+                                    ?: "No driver rides matched ${airport.code} → ${destination.name} for your timing and luggage preferences.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            if (rideType == RideOptionType.SHARED_POOL) {
+                                RideMitraOutlinedButton(
+                                    text = "Try Solo Ride (10% SOLO10 Discount)",
+                                    onClick = onSwitchToSoloAlternative,
+                                    borderColor = TealAccent,
+                                    textColor = TealAccent
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                            RideMitraButton(
+                                text = "Adjust Preferences",
+                                onClick = onBackClick,
+                                gradient = PrimaryGradient
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = backendMatches?.summaryMessage ?: "${allBackendItems.size} ride(s) matched",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = PrimaryNavy,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    allBackendItems.forEach { item ->
+                        val ride = item.ride
+                        val isSelected = selectedMatchItem?.ride?.rideId == ride.rideId
+                        RideMitraCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .clickable { onSelectMatchItem(item) },
+                            borderColor = if (isSelected) RoyalBlue else BorderLight,
+                            elevation = if (isSelected) 4.dp else 2.dp
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${ride.sourceAirportCode} (${ride.pickupTerminal}) → ${ride.destinationName}",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryNavy
+                                            )
+                                        )
+                                        Text(
+                                            text = "${ride.driverName} • ${ride.vehicleManufacturer} ${ride.vehicleModel} (${ride.vehicleCategory})",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    StatusBadge(
+                                        text = "${item.matchQuality} (${item.matchScore.toInt()}%)",
+                                        variant = if (item.matchQuality == "ALTERNATIVE") BadgeVariant.WARNING else BadgeVariant.SUCCESS
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = BorderLight)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${ride.availableSeats} seats • ${ride.availableLuggageBags} bags",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                    )
+                                    Text(
+                                        text = "₹${ride.farePerPassenger.toInt()}/seat",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoyalBlue
+                                        )
+                                    )
+                                }
+                                if (item.matchReasons.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = item.matchReasons.take(2).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    RideMitraButton(
+                        text = "Continue with Selected Ride",
+                        onClick = {
+                            if (selectedMatchItem == null) {
+                                onSelectMatchItem(allBackendItems.first())
+                            }
+                            onProceedToVehicleDetails()
+                        },
+                        gradient = PrimaryGradient,
+                        trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
+                    )
+                }
+                return@Column
+            }
+
             // Status Header Banner
             RideMitraCard(
                 modifier = Modifier.fillMaxWidth(),

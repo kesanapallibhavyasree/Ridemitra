@@ -29,6 +29,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ridemitra.app.domain.model.DriverActiveRide
 import com.ridemitra.app.domain.model.DriverApplication
 import com.ridemitra.app.domain.model.DriverBookingRequest
@@ -59,7 +62,7 @@ import com.ridemitra.app.navigation.driverBottomNavItems
 import com.ridemitra.app.ui.screens.driver.dashboard.DriverActiveRidesScreen
 import com.ridemitra.app.ui.screens.driver.dashboard.DriverEarningsScreen
 import com.ridemitra.app.ui.screens.driver.dashboard.DriverHomeScreen
-import com.ridemitra.app.ui.screens.driver.dashboard.DriverRequestsScreen
+import com.ridemitra.app.ui.screens.driver.dashboard.DriverScheduledRidesScreen
 import com.ridemitra.app.ui.screens.driver.profile.DriverProfileScreen
 import com.ridemitra.app.ui.screens.driver.registration.DriverIdentityScreen
 import com.ridemitra.app.ui.screens.driver.registration.DriverLicenseScreen
@@ -74,6 +77,8 @@ import com.ridemitra.app.ui.theme.PrimaryNavy
 import com.ridemitra.app.ui.theme.RoyalBlue
 import com.ridemitra.app.ui.theme.SuccessGreen
 import com.ridemitra.app.ui.theme.WarningAmber
+import com.ridemitra.app.ui.viewmodel.AuthViewModel
+import com.ridemitra.app.ui.viewmodel.DriverViewModel
 import kotlinx.coroutines.launch
 
 /**
@@ -93,8 +98,12 @@ enum class DriverFlowMode {
 @Composable
 fun DriverMainScreen(
     onNavigateBackToRole: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    driverViewModel: DriverViewModel = viewModel(),
+    authViewModel: AuthViewModel = viewModel()
 ) {
+    val driverState by driverViewModel.uiState.collectAsState()
+
     var flowMode by remember { mutableStateOf(DriverFlowMode.DASHBOARD) }
     var currentTab by remember { mutableStateOf<BottomNavItem>(BottomNavItem.DriverHome) }
     var returnToReviewAfterEdit by remember { mutableStateOf(false) }
@@ -102,139 +111,24 @@ fun DriverMainScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // 1. Driver Application Data with valid dates by default
-    var application by remember {
-        mutableStateOf(
-            DriverApplication(
-                applicationId = "RM-DRV-2026-8921",
-                personalInfo = DriverPersonalInfo(
-                    fullName = "Rajesh Kumar",
-                    mobileNumber = "+91 98765 43210",
-                    isMobileVerified = true,
-                    email = "rajesh.kumar@drivermitra.in",
-                    isEmailVerified = true,
-                    dateOfBirth = "14/08/1988",
-                    residentialAddress = "No. 42, 3rd Cross, Airport Road, Kodihalli, Bengaluru 560008",
-                    profilePhotoUri = "content://media/driver_photo.jpg",
-                    emergencyContactName = "Sunita Kumar (Spouse)",
-                    emergencyContactNumber = "+91 98450 11223"
-                ),
-                identityDocs = DriverIdentityDocs(
-                    documentType = "Aadhaar Card",
-                    documentNumberMasked = "XXXX-XXXX-4920",
-                    documentFrontUri = "content://media/aadhaar_front.jpg",
-                    documentBackUri = "content://media/aadhaar_back.jpg",
-                    panNumberMasked = "ABCDE1234F",
-                    panCardUri = "content://media/pan_card.jpg",
-                    addressProofUri = "content://media/address_proof.jpg",
-                    selfiePhotoUri = "content://media/live_selfie.jpg",
-                    isPanConfiguredMandatory = false
-                ),
-                licenseInfo = DriverLicenseInfo(
-                    licenseNumber = "KA01-20150048291",
-                    licenseFrontUri = "content://media/dl_front.jpg",
-                    licenseBackUri = "content://media/dl_back.jpg",
-                    issueDate = "15/03/2015",
-                    expiryDate = "14/03/2035", // Valid
-                    licenseCategory = "Commercial / LMV Transport",
-                    isExpiryValid = true
-                ),
-                vehicleDetails = VehicleDetails(
-                    registrationNumber = "KA 01 MJ 4829",
-                    manufacturer = "Toyota",
-                    model = "Etios (Commercial Sedan)",
-                    manufacturingYear = "2022",
-                    vehicleCategory = "Sedan",
-                    passengerCapacityExclDriver = 4, // 4 passenger seats -> max 3 RideMitra passengers
-                    luggageCapacityBags = 3,
-                    vehicleFrontUri = "content://media/car_front.jpg",
-                    vehicleRearUri = "content://media/car_rear.jpg"
-                ),
-                vehicleDocs = VehicleRegulatoryDocs(
-                    rcNumber = "KA01MJ4829",
-                    rcDocUri = "content://media/rc_doc.jpg",
-                    insurancePolicyNumber = "BAJAJ-ALLIANZ-COMM-4892",
-                    insuranceExpiryDate = "28/11/2027", // Valid
-                    insuranceDocUri = "content://media/insurance.jpg",
-                    pucExpiryDate = "10/05/2027", // Valid
-                    pucDocUri = "content://media/puc.jpg",
-                    fitnessExpiryDate = "14/03/2028", // Valid
-                    fitnessDocUri = "content://media/fitness.jpg",
-                    commercialPermitUri = "content://media/permit.jpg",
-                    commercialPermitExpiryDate = "15/06/2028" // Valid
-                ),
-                status = DriverVerificationStatus.APPROVED,
-                submissionDate = "18 Nov 2026, 10:30 AM",
-                adminFeedback = "All documents verified and authorized for Bengaluru International Airport (BLR) operations."
-            )
-        )
+    LaunchedEffect(Unit) {
+        driverViewModel.loadDriverData()
     }
 
-    // 2. Online / Offline state
-    var isOnline by remember { mutableStateOf(true) }
-
-    // 3. Incoming Booking Requests (Demo dispatch data)
-    var incomingRequests by remember {
-        mutableStateOf(
-            listOf(
-                DriverBookingRequest(
-                    requestId = "REQ-BLR-9021",
-                    passengerPickup = "Kempegowda Int'l Airport (BLR) - Terminal 1",
-                    destination = "Indiranagar 100ft Road, Bengaluru",
-                    distanceKm = 38.5,
-                    estimatedDurationMinutes = 52,
-                    passengerCount = 2,
-                    luggageSummary = "2 Trolleys + 1 Backpack",
-                    requestedDepartureTime = "Today, in 15 mins",
-                    estimatedDriverPayout = 540.0,
-                    platformCommission = 54.0,
-                    rideType = RideOptionType.SHARED_POOL,
-                    flightNumber = "6E-512 (Landed)",
-                    isDemoRequest = true
-                ),
-                DriverBookingRequest(
-                    requestId = "REQ-BLR-9022",
-                    passengerPickup = "Kempegowda Int'l Airport (BLR) - Terminal 2",
-                    destination = "Whitefield ITPL Main Road",
-                    distanceKm = 44.2,
-                    estimatedDurationMinutes = 65,
-                    passengerCount = 1,
-                    luggageSummary = "1 Medium Strolley",
-                    requestedDepartureTime = "Today, in 25 mins",
-                    estimatedDriverPayout = 680.0,
-                    platformCommission = 68.0,
-                    rideType = RideOptionType.SOLO_RIDE,
-                    flightNumber = "AI-804 (Arrived)",
-                    isDemoRequest = true
-                )
-            )
-        )
+    LaunchedEffect(driverState.errorMessage, driverState.infoMessage) {
+        val msg = driverState.errorMessage ?: driverState.infoMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            driverViewModel.clearMessages()
+        }
     }
 
-    // 4. Active Ongoing Ride (Demo active trip)
-    var activeRide by remember {
-        mutableStateOf<DriverActiveRide?>(
-            DriverActiveRide(
-                bookingId = "RM-BK-BLR-4891",
-                passengerName = "Arjun Verma",
-                passengerPhone = "+91 98450 99881",
-                pickupPillar = "Terminal 1 - Pillar 4B (Carpool Bay)",
-                destination = "Koramangala 4th Block, Bengaluru",
-                distanceKm = 41.0,
-                estimatedDurationMinutes = 55,
-                passengerCount = 2,
-                luggageSummary = "2 Large Check-in + 1 Cabin Bag",
-                rideType = RideOptionType.SHARED_POOL,
-                status = DriverRideStatus.ACCEPTED,
-                expectedOtp = "4829",
-                driverPayout = 580.0,
-                remainingCashToCollect = 522.0,
-                isDemoRide = true
-            )
-        )
-    }
+    var localDraftApplication by remember { mutableStateOf<DriverApplication?>(null) }
+    val application = localDraftApplication ?: driverState.toDomainApplication()
+    val isOnline = driverState.profile?.available ?: false
+    val isEligibleForBookings = driverState.verification?.canAcceptRides ?: application.isEligibleForBookings
 
-    // 5. Driver Earnings Ledger (Labeled as DEMO DATA)
+    // 5. Driver Earnings Summary (Derived from completed rides)
     var earningsSummary by remember {
         mutableStateOf(
             DriverEarningsSummary(
@@ -274,8 +168,8 @@ fun DriverMainScreen(
         )
     }
 
-    // Developer test toolbar visibility
-    var showDevBar by remember { mutableStateOf(true) }
+    // Developer test toolbar hidden in integrated mode
+    var showDevBar by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -381,64 +275,6 @@ fun DriverMainScreen(
                                 selectedLabelColor = Color.White
                             )
                         )
-
-                        // Quick switcher for all 6 verification statuses
-                        Text(
-                            text = "| Status:",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 10.sp
-                        )
-                        DriverVerificationStatus.entries.forEach { st ->
-                            FilterChip(
-                                selected = application.status == st,
-                                onClick = {
-                                    application = application.copy(status = st)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Switched status to: ${st.label}")
-                                    }
-                                },
-                                label = { Text(st.name, fontSize = 9.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SuccessGreen,
-                                    selectedLabelColor = Color.White
-                                )
-                            )
-                        }
-
-                        // Quick Test: Simulate Expired Documents
-                        FilterChip(
-                            selected = application.hasExpiredDocuments,
-                            onClick = {
-                                if (application.hasExpiredDocuments) {
-                                    // Reset to valid dates
-                                    application = application.copy(
-                                        licenseInfo = application.licenseInfo.copy(expiryDate = "14/03/2035"),
-                                        vehicleDocs = application.vehicleDocs.copy(
-                                            insuranceExpiryDate = "28/11/2027",
-                                            pucExpiryDate = "10/05/2027"
-                                        ),
-                                        status = DriverVerificationStatus.APPROVED
-                                    )
-                                    scope.launch { snackbarHostState.showSnackbar("Restored valid document dates.") }
-                                } else {
-                                    // Set expired dates
-                                    application = application.copy(
-                                        licenseInfo = application.licenseInfo.copy(expiryDate = "10/01/2023"), // Expired
-                                        vehicleDocs = application.vehicleDocs.copy(
-                                            insuranceExpiryDate = "15/04/2024", // Expired
-                                            pucExpiryDate = "01/01/2024" // Expired
-                                        ),
-                                        status = DriverVerificationStatus.EXPIRED
-                                    )
-                                    scope.launch { snackbarHostState.showSnackbar("Simulated expired documents! Dispatch is now blocked.") }
-                                }
-                            },
-                            label = { Text(if (application.hasExpiredDocuments) "Fix Expired Docs" else "Test Expired Docs", fontSize = 9.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ErrorRed,
-                                selectedLabelColor = Color.White
-                            )
-                        )
                     }
                 }
             }
@@ -452,9 +288,9 @@ fun DriverMainScreen(
                                 DriverHomeScreen(
                                     application = application,
                                     earningsSummary = earningsSummary,
-                                    incomingRequests = incomingRequests,
+                                    incomingRequests = emptyList(),
                                     isOnline = isOnline,
-                                    onToggleOnline = { isOnline = it },
+                                    onToggleOnline = { driverViewModel.toggleAvailability(it) },
                                     onViewRequests = { currentTab = BottomNavItem.DriverRequests },
                                     onViewActiveRides = { currentTab = BottomNavItem.DriverActiveRides },
                                     onViewEarnings = { currentTab = BottomNavItem.DriverEarnings },
@@ -464,92 +300,74 @@ fun DriverMainScreen(
                             }
 
                             is BottomNavItem.DriverRequests -> {
-                                DriverRequestsScreen(
-                                    requests = incomingRequests,
-                                    isEligibleForBookings = application.isEligibleForBookings,
-                                    eligibilityBlockReason = if (application.hasExpiredDocuments)
-                                        "Dispatch Ineligible: Regulatory document(s) expired. Renew to accept rides."
-                                    else if (application.status != DriverVerificationStatus.APPROVED)
-                                        "Dispatch Ineligible: Account is ${application.status.label}. Approval required."
-                                    else null,
-                                    onAcceptRequest = { req ->
-                                        if (application.isEligibleForBookings) {
-                                            activeRide = DriverActiveRide(
-                                                bookingId = "RM-BK-${req.requestId.takeLast(4)}",
-                                                passengerName = "Verified Passenger",
-                                                passengerPhone = "+91 98450 11990",
-                                                pickupPillar = req.passengerPickup,
-                                                destination = req.destination,
-                                                distanceKm = req.distanceKm,
-                                                estimatedDurationMinutes = req.estimatedDurationMinutes,
-                                                passengerCount = req.passengerCount,
-                                                luggageSummary = req.luggageSummary,
-                                                rideType = req.rideType,
-                                                status = DriverRideStatus.ACCEPTED,
-                                                expectedOtp = "4829",
-                                                driverPayout = req.estimatedDriverPayout,
-                                                remainingCashToCollect = req.estimatedDriverPayout * 0.90,
-                                                isDemoRide = true
-                                            )
-                                            incomingRequests = incomingRequests.filter { it.requestId != req.requestId }
-                                            currentTab = BottomNavItem.DriverActiveRides
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Request ${req.requestId} accepted! Active trip started.")
-                                            }
-                                        } else {
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Cannot accept request: Account is not approved or documents are expired.")
-                                            }
-                                        }
+                                DriverScheduledRidesScreen(
+                                    rides = driverState.rides,
+                                    rideBookingsMap = driverState.selectedRideBookings,
+                                    isEligibleForBookings = isEligibleForBookings,
+                                    isLoading = driverState.isLoading,
+                                    isPublishing = driverState.isPublishingRide,
+                                    maxAllowedSeats = (driverState.vehicle?.allowedRideMitraCapacity ?: application.vehicleDetails.allowedRideMitraCapacity).coerceAtLeast(1),
+                                    onRefresh = { driverViewModel.loadDriverData() },
+                                    onPublishRide = { airportCode, airportName, terminal, pillar, dest, loc, mins, seats, luggage, fare, notes ->
+                                        driverViewModel.publishRide(
+                                            airportCode, airportName, terminal, pillar, dest, loc, mins, seats, luggage, fare, notes
+                                        ) {}
                                     },
-                                    onRejectRequest = { req ->
-                                        incomingRequests = incomingRequests.filter { it.requestId != req.requestId }
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Request ${req.requestId} declined.")
-                                        }
-                                    }
+                                    onLoadBookings = { rideId -> driverViewModel.loadRideBookings(rideId) },
+                                    onStartRide = { rideId -> driverViewModel.updateRideStatus(rideId, "IN_PROGRESS") },
+                                    onCompleteRide = { rideId -> driverViewModel.updateRideStatus(rideId, "COMPLETED") },
+                                    onCancelRide = { rideId, reason -> driverViewModel.cancelRide(rideId, reason) }
                                 )
                             }
 
                             is BottomNavItem.DriverActiveRides -> {
+                                val currentBackendRide = driverState.rides.firstOrNull {
+                                    it.status == "IN_PROGRESS" || it.status == "SCHEDULED" || it.status == "FULL"
+                                }
+                                val mappedActiveRide = currentBackendRide?.let { r ->
+                                    DriverActiveRide(
+                                        bookingId = "RIDE-${r.rideId}",
+                                        passengerName = "${r.reservedSeats} passenger seat(s) booked",
+                                        passengerPhone = "",
+                                        pickupPillar = "${r.sourceAirportCode} ${r.pickupTerminal} ${r.pickupPillar.orEmpty()}".trim(),
+                                        destination = "${r.destinationName}, ${r.destinationLocality}",
+                                        distanceKm = r.estimatedDistanceKm ?: 0.0,
+                                        estimatedDurationMinutes = r.estimatedDurationMinutes ?: 0,
+                                        passengerCount = r.reservedSeats.coerceAtLeast(1),
+                                        luggageSummary = "${r.availableLuggageBags} luggage slot(s) remaining",
+                                        rideType = RideOptionType.SHARED_POOL,
+                                        status = when (r.status) {
+                                            "IN_PROGRESS" -> DriverRideStatus.IN_PROGRESS
+                                            "COMPLETED" -> DriverRideStatus.COMPLETED
+                                            "CANCELLED" -> DriverRideStatus.CANCELLED
+                                            else -> DriverRideStatus.ACCEPTED
+                                        },
+                                        expectedOtp = "0000",
+                                        driverPayout = r.farePerPassenger * r.reservedSeats.coerceAtLeast(1),
+                                        remainingCashToCollect = r.farePerPassenger * r.reservedSeats.coerceAtLeast(1) * 0.90,
+                                        isDemoRide = false
+                                    )
+                                }
                                 DriverActiveRidesScreen(
-                                    activeRide = activeRide,
+                                    activeRide = mappedActiveRide,
                                     onUpdateStatus = { newStatus ->
-                                        activeRide = activeRide?.copy(status = newStatus)
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Ride status updated to: ${newStatus.label}")
+                                        currentBackendRide?.let { r ->
+                                            if (newStatus == DriverRideStatus.IN_PROGRESS) {
+                                                driverViewModel.updateRideStatus(r.rideId, "IN_PROGRESS")
+                                            } else if (newStatus == DriverRideStatus.COMPLETED) {
+                                                driverViewModel.updateRideStatus(r.rideId, "COMPLETED")
+                                            }
                                         }
                                     },
-                                    onVerifyOtpAndStart = { otp ->
-                                        if (otp == activeRide?.expectedOtp) {
-                                            activeRide = activeRide?.copy(status = DriverRideStatus.IN_PROGRESS)
+                                    onVerifyOtpAndStart = {
+                                        currentBackendRide?.let { r ->
+                                            driverViewModel.updateRideStatus(r.rideId, "IN_PROGRESS")
                                             true
-                                        } else {
-                                            false
-                                        }
+                                        } ?: false
                                     },
                                     onCompleteTrip = {
-                                        activeRide?.let { completed ->
-                                            val newTransaction = DriverEarningsTransaction(
-                                                tripId = "TRIP-${completed.bookingId.takeLast(4)}",
-                                                dateFormatted = "Just now",
-                                                routeSummary = "${completed.pickupPillar.take(15)} -> ${completed.destination}",
-                                                totalPassengerFare = completed.driverPayout * 1.10,
-                                                platformCommission = completed.driverPayout * 0.10,
-                                                netDriverPayout = completed.driverPayout,
-                                                paymentMode = "Direct Bank Settlement",
-                                                isDemoData = true
-                                            )
-                                            earningsSummary = earningsSummary.copy(
-                                                todayNetEarnings = earningsSummary.todayNetEarnings + completed.driverPayout,
-                                                todayCompletedTrips = earningsSummary.todayCompletedTrips + 1,
-                                                totalCompletedTrips = earningsSummary.totalCompletedTrips + 1,
-                                                recentTransactions = listOf(newTransaction) + earningsSummary.recentTransactions
-                                            )
-                                            activeRide = null
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Trip completed! ₹${completed.driverPayout.toInt()} added to Net Payouts.")
-                                            }
+                                        currentBackendRide?.let { r ->
+                                            driverViewModel.updateRideStatus(r.rideId, "COMPLETED")
                                         }
                                     }
                                 )
@@ -588,7 +406,8 @@ fun DriverMainScreen(
                                     onViewVerificationStatus = {
                                         flowMode = DriverFlowMode.VERIFICATION_STATUS
                                     },
-                                    onSwitchRole = onNavigateBackToRole
+                                    onSwitchRole = onNavigateBackToRole,
+                                    onLogout = { authViewModel.logout(onNavigateBackToRole) }
                                 )
                             }
 
@@ -596,9 +415,9 @@ fun DriverMainScreen(
                                 DriverHomeScreen(
                                     application = application,
                                     earningsSummary = earningsSummary,
-                                    incomingRequests = incomingRequests,
+                                    incomingRequests = emptyList(),
                                     isOnline = isOnline,
-                                    onToggleOnline = { isOnline = it },
+                                    onToggleOnline = { driverViewModel.toggleAvailability(it) },
                                     onViewRequests = { currentTab = BottomNavItem.DriverRequests },
                                     onViewActiveRides = { currentTab = BottomNavItem.DriverActiveRides },
                                     onViewEarnings = { currentTab = BottomNavItem.DriverEarnings },
@@ -647,8 +466,10 @@ fun DriverMainScreen(
                         DriverRegistrationScreen(
                             initialData = application.personalInfo,
                             onSaveAndNext = { updatedPersonal ->
-                                application = application.copy(personalInfo = updatedPersonal)
-                                flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_2_IDENTITY
+                                localDraftApplication = application.copy(personalInfo = updatedPersonal)
+                                driverViewModel.saveProfileAndIdentity(updatedPersonal, application.identityDocs) {
+                                    flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_2_IDENTITY
+                                }
                             },
                             onBackClick = {
                                 flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.DASHBOARD
@@ -660,8 +481,10 @@ fun DriverMainScreen(
                         DriverIdentityScreen(
                             initialData = application.identityDocs,
                             onSaveAndNext = { updatedIdentity ->
-                                application = application.copy(identityDocs = updatedIdentity)
-                                flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_3_LICENSE
+                                localDraftApplication = application.copy(identityDocs = updatedIdentity)
+                                driverViewModel.saveProfileAndIdentity(application.personalInfo, updatedIdentity) {
+                                    flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_3_LICENSE
+                                }
                             },
                             onBackClick = {
                                 flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_1_PERSONAL
@@ -673,8 +496,10 @@ fun DriverMainScreen(
                         DriverLicenseScreen(
                             initialData = application.licenseInfo,
                             onSaveAndNext = { updatedLicense ->
-                                application = application.copy(licenseInfo = updatedLicense)
-                                flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_4_VEHICLE
+                                localDraftApplication = application.copy(licenseInfo = updatedLicense)
+                                driverViewModel.saveLicense(updatedLicense) {
+                                    flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_4_VEHICLE
+                                }
                             },
                             onBackClick = {
                                 flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_2_IDENTITY
@@ -686,7 +511,7 @@ fun DriverMainScreen(
                         VehicleRegistrationScreen(
                             initialData = application.vehicleDetails,
                             onSaveAndNext = { updatedVehicle ->
-                                application = application.copy(vehicleDetails = updatedVehicle)
+                                localDraftApplication = application.copy(vehicleDetails = updatedVehicle)
                                 flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_5_DOCUMENTS
                             },
                             onBackClick = {
@@ -699,11 +524,13 @@ fun DriverMainScreen(
                         VehicleDocumentsScreen(
                             initialData = application.vehicleDocs,
                             onSaveAndNext = { updatedDocs ->
-                                application = application.copy(
+                                localDraftApplication = application.copy(
                                     vehicleDocs = updatedDocs,
-                                    status = DriverVerificationStatus.UPLOADED // Separate UPLOADED status
+                                    status = DriverVerificationStatus.UPLOADED
                                 )
-                                flowMode = DriverFlowMode.REG_STEP_6_REVIEW
+                                driverViewModel.saveVehicleAndDocuments(application.vehicleDetails, updatedDocs) {
+                                    flowMode = DriverFlowMode.REG_STEP_6_REVIEW
+                                }
                             },
                             onBackClick = {
                                 flowMode = if (returnToReviewAfterEdit) DriverFlowMode.REG_STEP_6_REVIEW else DriverFlowMode.REG_STEP_4_VEHICLE
@@ -726,28 +553,11 @@ fun DriverMainScreen(
                                 }
                             },
                             onSubmitApplication = {
-                                val expired = application.getExpiredDocuments()
-                                if (expired.isNotEmpty()) {
-                                    application = application.copy(
-                                        status = DriverVerificationStatus.EXPIRED,
-                                        submissionDate = "Just now",
-                                        adminFeedback = "Application blocked: ${expired.first()}"
-                                    )
-                                    flowMode = DriverFlowMode.VERIFICATION_STATUS
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Cannot approve: Expired document(s) detected.")
-                                    }
-                                } else {
-                                    // NEVER AUTOMATICALLY APPROVE: Transitions to PENDING_REVIEW
-                                    application = application.copy(
-                                        status = DriverVerificationStatus.PENDING_REVIEW,
-                                        submissionDate = "Just now",
-                                        adminFeedback = null
-                                    )
-                                    flowMode = DriverFlowMode.VERIFICATION_STATUS
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Application submitted successfully! Now pending compliance review.")
-                                    }
+                                localDraftApplication = null
+                                driverViewModel.loadDriverData()
+                                flowMode = DriverFlowMode.VERIFICATION_STATUS
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Driver profile, licence, and vehicle synced with compliance review.")
                                 }
                             },
                             onBackClick = {

@@ -28,7 +28,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ridemitra.app.ui.theme.*
+import com.ridemitra.app.ui.viewmodel.AuthViewModel
 
 /**
  * Admin Login Screen - Phase 4
@@ -41,28 +43,33 @@ import com.ridemitra.app.ui.theme.*
 @Composable
 fun AdminLoginScreen(
     onLoginSuccess: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    authViewModel: AuthViewModel = viewModel()
 ) {
+    val authUiState by authViewModel.uiState.collectAsState()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var emailError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
-    var showDemoNotice by remember { mutableStateOf(true) }
+    var showDemoNotice by remember { mutableStateOf(false) }
+
+    val isLoading = authUiState.isLoading
+    val effectiveError = errorMessage ?: authUiState.errorMessage
 
     fun validateAndLogin() {
         emailError = null
         passwordError = null
         errorMessage = null
+        authViewModel.clearError()
         var valid = true
 
         if (email.isBlank()) {
             emailError = "Email is required"
             valid = false
-        } else if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+        } else if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
             emailError = "Enter a valid email address"
             valid = false
         }
@@ -75,18 +82,9 @@ fun AdminLoginScreen(
         }
         if (!valid) return
 
-        isLoading = true
-        // DEMO: Simulated auth delay – backend will handle real auth
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            isLoading = false
-            // DEMO ONLY: Accept any well-formed credentials to demonstrate UI
-            // Real backend authentication required before production deployment
-            if (email.contains("@") && password.length >= 6) {
-                onLoginSuccess()
-            } else {
-                errorMessage = "Authentication failed. Please check your credentials."
-            }
-        }, 1500)
+        authViewModel.login(email.trim(), password, "ADMIN") {
+            onLoginSuccess()
+        }
     }
 
     Box(

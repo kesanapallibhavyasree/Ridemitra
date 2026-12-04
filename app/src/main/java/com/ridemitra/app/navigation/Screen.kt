@@ -8,6 +8,9 @@ sealed class Screen(val route: String) {
     object Splash : Screen("splash")
     object Onboarding : Screen("onboarding")
     object RoleSelection : Screen("role_selection")
+    object Auth : Screen("auth/{role}") {
+        fun createRoute(role: String): String = "auth/$role"
+    }
 
     // Role-based main hosts
     object PassengerMain : Screen("passenger_main")

@@ -18,10 +18,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ridemitra.app.data.remote.NetworkModule
 import com.ridemitra.app.domain.model.*
 import com.ridemitra.app.ui.theme.BackgroundLight
 import com.ridemitra.app.ui.theme.PrimaryNavy
 import com.ridemitra.app.ui.theme.RoyalBlue
+import com.ridemitra.app.ui.viewmodel.AdminViewModel
+import com.ridemitra.app.ui.viewmodel.AuthViewModel
 import kotlinx.coroutines.launch
 
 enum class AdminSection {
@@ -45,27 +49,46 @@ enum class AdminSection {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminMainScreen(
-    onNavigateBackToRole: () -> Unit
+    onNavigateBackToRole: () -> Unit,
+    adminViewModel: AdminViewModel = viewModel(),
+    authViewModel: AuthViewModel = viewModel()
 ) {
-    var isLoggedIn by remember { mutableStateOf(false) }
+    val session by NetworkModule.sessionManager.sessionFlow.collectAsState()
+    val adminState by adminViewModel.uiState.collectAsState()
+    val isLoggedIn = session?.isAdmin == true
+
     var currentSection by remember { mutableStateOf(AdminSection.DASHBOARD) }
     var selectedDriverAppId by remember { mutableStateOf<String?>(null) }
-    var drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Admin data state (Demo data - clearly labelled)
-    val dashboardStats by remember { mutableStateOf(AdminDashboardStats()) }
-    var driverApplications by remember { mutableStateOf(sampleAdminDriverApplications) }
-    var passengers by remember { mutableStateOf(sampleAdminPassengers) }
-    val bookings by remember { mutableStateOf(sampleAdminBookings) }
-    val payments by remember { mutableStateOf(sampleAdminPayments) }
-    var complaints by remember { mutableStateOf(sampleAdminComplaints) }
-    var notifications by remember { mutableStateOf(sampleAdminNotifications) }
-    val analytics by remember { mutableStateOf(AdminAnalyticsSummary()) }
-    val adminUser by remember { mutableStateOf(AdminUser()) }
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) {
+            adminViewModel.loadAllAdminData()
+        }
+    }
 
-    val unreadNotifications = notifications.count { !it.isRead }
+    LaunchedEffect(adminState.errorMessage, adminState.infoMessage) {
+        val msg = adminState.errorMessage ?: adminState.infoMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            adminViewModel.clearMessages()
+        }
+    }
+
+    // Real backend-mapped admin state (complaints/analytics remain local placeholders as backend has no endpoints for them)
+    val dashboardStats = adminState.toDomainStats()
+    val driverApplications = adminState.toDomainDriverSummaries()
+    val passengers = adminState.toDomainPassengers()
+    val bookings = adminState.toDomainBookings()
+    val payments = adminState.toDomainPayments()
+    var complaints by remember { mutableStateOf(sampleAdminComplaints) }
+    val notifications = adminState.toDomainActivityNotifications()
+    val analytics by remember { mutableStateOf(AdminAnalyticsSummary()) }
+    val adminUser = adminState.toDomainAdminUser()
+
+    val unreadNotifications = adminState.refunds.count { it.status == "FAILED" }
 
     BackHandler(enabled = isLoggedIn && currentSection != AdminSection.DASHBOARD) {
         currentSection = AdminSection.DASHBOARD
@@ -73,7 +96,7 @@ fun AdminMainScreen(
 
     if (!isLoggedIn) {
         AdminLoginScreen(
-            onLoginSuccess = { isLoggedIn = true },
+            onLoginSuccess = { adminViewModel.loadAllAdminData() },
             onBack = onNavigateBackToRole
         )
         return
@@ -93,7 +116,7 @@ fun AdminMainScreen(
                 },
                 onLogout = {
                     scope.launch { drawerState.close() }
-                    isLoggedIn = false
+                    authViewModel.logout()
                 }
             )
         }
@@ -153,48 +176,36 @@ fun AdminMainScreen(
                                 currentSection = AdminSection.DRIVER_APP_DETAIL
                             },
                             onApprove = { appId ->
-                                driverApplications = driverApplications.map {
-                                    if (it.applicationId == appId) it.copy(status = AdminDriverStatus.APPROVED) else it
-                                }
-                                scope.launch { snackbarHostState.showSnackbar("Application $appId approved. Backend confirmation required.") }
+                                appId.toLongOrNull()?.let { adminViewModel.approveDriver(it) }
                             },
                             onReject = { appId ->
-                                driverApplications = driverApplications.map {
-                                    if (it.applicationId == appId) it.copy(status = AdminDriverStatus.REJECTED) else it
+                                appId.toLongOrNull()?.let {
+                                    adminViewModel.rejectDriver(it, "Rejected by admin during compliance verification.")
                                 }
-                                scope.launch { snackbarHostState.showSnackbar("Application $appId rejected. Driver will be notified.") }
                             }
                         )
 
                         AdminSection.DRIVER_APP_DETAIL -> {
                             val appId = selectedDriverAppId
                             val app = driverApplications.firstOrNull { it.applicationId == appId }
-                            if (app != null) {
+                            val profileId = appId?.toLongOrNull()
+                            if (app != null && profileId != null) {
                                 AdminDriverAppDetailScreen(
                                     application = app,
                                     onApprove = {
-                                        driverApplications = driverApplications.map {
-                                            if (it.applicationId == appId) it.copy(status = AdminDriverStatus.APPROVED) else it
-                                        }
+                                        adminViewModel.approveDriver(profileId)
                                         currentSection = AdminSection.DRIVER_APPLICATIONS
-                                        scope.launch { snackbarHostState.showSnackbar("Application approved. Awaiting backend confirmation.") }
                                     },
                                     onReject = { reason ->
-                                        driverApplications = driverApplications.map {
-                                            if (it.applicationId == appId) it.copy(status = AdminDriverStatus.REJECTED) else it
-                                        }
+                                        adminViewModel.rejectDriver(profileId, reason)
                                         currentSection = AdminSection.DRIVER_APPLICATIONS
-                                        scope.launch { snackbarHostState.showSnackbar("Application rejected: $reason") }
                                     },
                                     onRequestDocuments = { docs ->
-                                        scope.launch { snackbarHostState.showSnackbar("Document request sent: $docs") }
+                                        scope.launch { snackbarHostState.showSnackbar("Document request noted: $docs") }
                                     },
                                     onSuspend = {
-                                        driverApplications = driverApplications.map {
-                                            if (it.applicationId == appId) it.copy(status = AdminDriverStatus.SUSPENDED) else it
-                                        }
+                                        adminViewModel.suspendDriver(profileId)
                                         currentSection = AdminSection.DRIVER_APPLICATIONS
-                                        scope.launch { snackbarHostState.showSnackbar("Driver suspended pending review.") }
                                     },
                                     onBack = { currentSection = AdminSection.DRIVER_APPLICATIONS }
                                 )
@@ -202,28 +213,22 @@ fun AdminMainScreen(
                         }
 
                         AdminSection.DRIVER_MANAGEMENT -> AdminDriverManagementScreen(
-                            drivers = sampleAdminDriverApplications,
+                            drivers = driverApplications,
                             onSuspend = { id ->
-                                scope.launch { snackbarHostState.showSnackbar("Driver $id suspended.") }
+                                id.toLongOrNull()?.let { adminViewModel.suspendDriver(it) }
                             },
                             onReactivate = { id ->
-                                scope.launch { snackbarHostState.showSnackbar("Driver $id reactivated.") }
+                                id.toLongOrNull()?.let { adminViewModel.approveDriver(it, "Reactivated by admin.") }
                             }
                         )
 
                         AdminSection.PASSENGER_MANAGEMENT -> AdminPassengerManagementScreen(
                             passengers = passengers,
                             onSuspend = { id ->
-                                passengers = passengers.map {
-                                    if (it.userId == id) it.copy(accountStatus = PassengerAccountStatus.SUSPENDED) else it
-                                }
-                                scope.launch { snackbarHostState.showSnackbar("Passenger $id suspended.") }
+                                id.toLongOrNull()?.let { adminViewModel.blockUser(it) }
                             },
                             onRestore = { id ->
-                                passengers = passengers.map {
-                                    if (it.userId == id) it.copy(accountStatus = PassengerAccountStatus.ACTIVE) else it
-                                }
-                                scope.launch { snackbarHostState.showSnackbar("Passenger $id restored.") }
+                                id.toLongOrNull()?.let { adminViewModel.activateUser(it) }
                             }
                         )
 
@@ -249,21 +254,18 @@ fun AdminMainScreen(
 
                         AdminSection.NOTIFICATIONS -> AdminNotificationsScreen(
                             notifications = notifications,
-                            onMarkRead = { id ->
-                                notifications = notifications.map {
-                                    if (it.notificationId == id) it.copy(isRead = true) else it
-                                }
-                            },
+                            onMarkRead = {},
                             onMarkAllRead = {
-                                notifications = notifications.map { it.copy(isRead = true) }
+                                adminState.refunds.firstOrNull { it.status == "FAILED" }?.let { failed ->
+                                    adminViewModel.retryRefund(failed.refundId)
+                                }
                             }
                         )
 
                         AdminSection.SETTINGS -> AdminSettingsScreen(
                             adminUser = adminUser,
                             onLogout = {
-                                isLoggedIn = false
-                                onNavigateBackToRole()
+                                authViewModel.logout(onNavigateBackToRole)
                             }
                         )
                     }

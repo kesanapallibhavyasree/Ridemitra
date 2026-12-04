@@ -11,9 +11,13 @@ import com.ridemitra.backend.entity.enums.UserRole;
 import com.ridemitra.backend.entity.enums.UserStatus;
 import com.ridemitra.backend.entity.enums.VehicleCategory;
 import com.ridemitra.backend.repository.AdminActivityLogRepository;
+import com.ridemitra.backend.repository.BookingRepository;
 import com.ridemitra.backend.repository.DriverProfileRepository;
 import com.ridemitra.backend.repository.PassengerProfileRepository;
+import com.ridemitra.backend.repository.PaymentRepository;
 import com.ridemitra.backend.repository.RefreshTokenRepository;
+import com.ridemitra.backend.repository.RefundRepository;
+import com.ridemitra.backend.repository.RideRepository;
 import com.ridemitra.backend.repository.UserRepository;
 import com.ridemitra.backend.repository.VehicleRepository;
 import com.ridemitra.backend.service.JwtService;
@@ -73,6 +77,18 @@ class AdminControllerSecurityIntegrationTest {
 
     @MockitoBean
     private AdminActivityLogRepository adminActivityLogRepository;
+
+    @MockitoBean
+    private RideRepository rideRepository;
+
+    @MockitoBean
+    private BookingRepository bookingRepository;
+
+    @MockitoBean
+    private PaymentRepository paymentRepository;
+
+    @MockitoBean
+    private RefundRepository refundRepository;
 
     private User adminUser;
     private User blockedAdminUser;

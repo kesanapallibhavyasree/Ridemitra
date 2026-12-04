@@ -68,6 +68,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/health",
                                 "/api/auth/**",
+                                "/api/payments/webhook",
                                 "/api/test-errors/**"
                         ).permitAll()
                         // Role-based endpoints

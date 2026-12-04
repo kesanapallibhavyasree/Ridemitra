@@ -83,6 +83,7 @@ fun DriverProfileScreen(
     onEditSection: (stepIndex: Int) -> Unit,
     onViewVerificationStatus: () -> Unit,
     onSwitchRole: () -> Unit,
+    onLogout: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -405,6 +406,18 @@ fun DriverProfileScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        if (onLogout != null) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                RideMitraOutlinedButton(
+                    text = "Sign Out",
+                    onClick = onLogout,
+                    borderColor = ErrorRed,
+                    textColor = ErrorRed
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 
     // Support Dialog
