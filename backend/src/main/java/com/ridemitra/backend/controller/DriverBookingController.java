@@ -19,10 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Authenticated REST controller allowing drivers to inspect sanitized passenger booking
- * summaries for rides they own.
+ * summaries across all rides they own or for a specific ride.
  */
 @RestController
-@RequestMapping("/api/driver/rides")
+@RequestMapping("/api/driver")
 @PreAuthorize("hasRole('DRIVER')")
 @Validated
 public class DriverBookingController {
@@ -33,7 +33,18 @@ public class DriverBookingController {
         this.bookingService = bookingService;
     }
 
-    @GetMapping("/{rideId}/bookings")
+    @GetMapping("/bookings")
+    public ResponseEntity<PagedResponse<DriverBookingSummaryResponse>> listAllDriverBookings(
+            Authentication authentication,
+            @RequestParam(required = false) BookingStatus status,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        String email = AuthenticatedPrincipalResolver.extractEmail(authentication);
+        return ResponseEntity.ok(bookingService.listAllDriverBookings(email, status, page, size));
+    }
+
+    @GetMapping("/rides/{rideId}/bookings")
     public ResponseEntity<PagedResponse<DriverBookingSummaryResponse>> listRideBookings(
             Authentication authentication,
             @PathVariable Long rideId,

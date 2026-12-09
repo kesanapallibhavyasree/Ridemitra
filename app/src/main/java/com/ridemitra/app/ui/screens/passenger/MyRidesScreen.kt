@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,10 +29,14 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,7 +52,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridemitra.app.data.remote.dto.BookingResponse
+import com.ridemitra.app.data.remote.dto.RefundResponse
 import com.ridemitra.app.domain.model.BookingStatus
+import com.ridemitra.app.domain.model.FareEstimate
 import com.ridemitra.app.domain.model.RideBooking
 import com.ridemitra.app.domain.model.RideOptionType
 import com.ridemitra.app.domain.model.sampleActiveBookings
@@ -85,9 +94,17 @@ fun MyRidesScreen(
     onViewRideHistory: () -> Unit,
     onBookNewRide: () -> Unit,
     onRideCancelled: (String) -> Unit = {},
+    allBackendBookings: List<BookingResponse>? = null,
+    refundsByBookingId: Map<Long, RefundResponse> = emptyMap(),
+    isLoading: Boolean = false,
+    onRefresh: () -> Unit = {},
+    onPayPendingBooking: (BookingResponse) -> Unit = {},
+    onLoadRefund: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var bookingToCancel by remember { mutableStateOf<RideBooking?>(null) }
+    var backendBookingToCancel by remember { mutableStateOf<BookingResponse?>(null) }
+    var selectedFilter by remember { mutableStateOf("ALL") }
     var cancellationNotice by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -97,8 +114,13 @@ fun MyRidesScreen(
     ) {
         RideMitraHeader(
             title = "My Airport Rides",
-            subtitle = "Active & Upcoming Scheduled Bookings",
+            subtitle = "Upcoming, Pending, Completed & Cancelled Bookings",
             actions = {
+                if (allBackendBookings != null) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PrimaryNavy)
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -124,6 +146,232 @@ fun MyRidesScreen(
                 }
             }
         )
+
+        if (allBackendBookings != null) {
+            val filters = listOf(
+                "ALL" to "All",
+                "CONFIRMED" to "Confirmed",
+                "PENDING_PAYMENT" to "Pending Payment",
+                "COMPLETED" to "Completed",
+                "CANCELLED" to "Cancelled"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filters.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedFilter == key,
+                        onClick = { selectedFilter = key },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            val filtered = remember(allBackendBookings, selectedFilter) {
+                if (selectedFilter == "ALL") allBackendBookings
+                else if (selectedFilter == "CANCELLED") allBackendBookings.filter { it.status == "CANCELLED" || it.status == "EXPIRED" }
+                else allBackendBookings.filter { it.status == selectedFilter }
+            }
+
+            if (isLoading && filtered.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PrimaryNavy)
+                }
+            } else if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "No Bookings Found",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Book a Shared Airport Pool or Dedicated Solo Ride to see it here.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        RideMitraButton(
+                            text = "Book Airport Ride",
+                            onClick = onBookNewRide,
+                            gradient = PrimaryGradient
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filtered, key = { it.bookingId }) { bk ->
+                        val refund = refundsByBookingId[bk.bookingId]
+                        RideMitraCard(modifier = Modifier.fillMaxWidth(), elevation = 2.dp) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Ref: ${bk.bookingReference}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = RoyalBlue, fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "${bk.sourceAirportCode} (${bk.pickupTerminal}) → ${bk.destinationName}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        Text(
+                                            text = "${bk.driverName} • ${bk.vehicleCategory} (${bk.vehicleRegistrationNumber})",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    StatusBadge(
+                                        text = bk.status,
+                                        variant = when (bk.status) {
+                                            "CONFIRMED", "COMPLETED" -> BadgeVariant.SUCCESS
+                                            "PENDING_PAYMENT" -> BadgeVariant.WARNING
+                                            else -> BadgeVariant.NEUTRAL
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = BorderLight)
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Text(
+                                    text = "${bk.rideOptionType} • ${bk.seatsBooked} seat(s) • ${bk.luggageBagsBooked} bag(s)",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                )
+                                val remainingBalance = (bk.finalAmount - bk.paidAmount).coerceAtLeast(0.0)
+                                Text(
+                                    text = "Total: ${FareEstimate.formatCurrency(bk.finalAmount)} • Paid: ${FareEstimate.formatCurrency(bk.paidAmount)} • Remaining: ${FareEstimate.formatCurrency(remainingBalance)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = PrimaryNavy, fontWeight = FontWeight.SemiBold)
+                                )
+
+                                if (bk.status == "PENDING_PAYMENT") {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Pay 10% advance (${FareEstimate.formatCurrency(bk.advanceAmount)}) before ${bk.paymentExpiresAt.take(19)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFB45309))
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    RideMitraButton(
+                                        text = "Pay 10% Advance (${FareEstimate.formatCurrency(bk.advanceAmount)})",
+                                        onClick = { onPayPendingBooking(bk) },
+                                        gradient = PrimaryGradient
+                                    )
+                                }
+
+                                if (bk.status == "CANCELLED") {
+                                    bk.cancellationReason?.let { reason ->
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Reason: $reason",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    if (refund != null) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Refund ${refund.refundReference}: ${FareEstimate.formatCurrency(refund.refundAmount)} (${refund.status})",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = if (refund.status == "FAILED") ErrorRed else SuccessGreen,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        )
+                                    } else if (bk.paidAmount <= 0.0) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "No advance captured (₹0 paid) • Refund: ₹0 (NOT_APPLICABLE)",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        RideMitraOutlinedButton(
+                                            text = "View Refund Details",
+                                            onClick = { onLoadRefund(bk.bookingId) },
+                                            borderColor = RoyalBlue,
+                                            textColor = RoyalBlue,
+                                            height = 36.dp
+                                        )
+                                    }
+                                }
+
+                                if (bk.status == "PENDING_PAYMENT" || bk.status == "CONFIRMED") {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    RideMitraOutlinedButton(
+                                        text = "Cancel Booking",
+                                        onClick = { backendBookingToCancel = bk },
+                                        borderColor = Color(0xFFFCA5A5),
+                                        textColor = ErrorRed,
+                                        height = 36.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
+            }
+
+            if (backendBookingToCancel != null) {
+                val bk = backendBookingToCancel!!
+                val minsToDeparture = try {
+                    java.time.Duration.between(java.time.Instant.now(), java.time.Instant.parse(bk.departureTime)).toMinutes()
+                } catch (_: Exception) {
+                    0L
+                }
+                val eligiblePreviewRefund = if (bk.paidAmount > 0.0 && minsToDeparture > 60L) {
+                    val fivePct = kotlin.math.round(bk.finalAmount * 5.0) / 100.0
+                    minOf(fivePct, bk.paidAmount)
+                } else {
+                    0.0
+                }
+                AlertDialog(
+                    onDismissRequest = { backendBookingToCancel = null },
+                    title = { Text("Cancel ${bk.bookingReference}?", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Estimated refund: ${FareEstimate.formatCurrency(eligiblePreviewRefund)} (Paid: ${FareEstimate.formatCurrency(bk.paidAmount)}).",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (eligiblePreviewRefund > 0.0) Color(0xFF15803D) else Color(0xFFB45309),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                            Text(
+                                text = "Policy: Cancellations > 60 minutes before departure receive 5% of total booking amount (capped at paid amount). Cancellations ≤ 60 minutes or unpaid receive ₹0.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onRideCancelled(bk.bookingId.toString())
+                                backendBookingToCancel = null
+                            }
+                        ) {
+                            Text("Confirm Cancellation", color = ErrorRed, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { backendBookingToCancel = null }) {
+                            Text("Keep Ride", color = RoyalBlue)
+                        }
+                    }
+                )
+            }
+            return
+        }
 
         if (activeBookings.isEmpty()) {
             Box(

@@ -88,7 +88,7 @@ fun BookingConfirmationScreen(
     ) {
         RideMitraHeader(
             title = "15. Booking Confirmed",
-            subtitle = "Trip #${booking.bookingId}",
+            subtitle = "Ref ${booking.bookingReference} • Trip #${booking.bookingId}",
             onBackClick = onNavigateToHome
         )
 
@@ -126,7 +126,7 @@ fun BookingConfirmationScreen(
             )
 
             Text(
-                text = "10% Advance Deposit Received. Driver has been dispatched.",
+                text = "Ref ${booking.bookingReference} • 10% Advance Deposit Received.",
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondary,
                     fontSize = 12.sp
@@ -308,14 +308,14 @@ fun BookingConfirmationScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "10% Advance Paid (Receipt #ADV-${booking.bookingId})",
+                            text = "Advance Paid (${booking.bookingReference})",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = SuccessGreen,
                                 fontWeight = FontWeight.Bold
                             )
                         )
                         Text(
-                            text = "₹${fare.roundedAdvanceDeposit} (PAID)",
+                            text = "${com.ridemitra.app.domain.model.FareEstimate.formatCurrency(fare.advanceDepositRequired)} (PAID)",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = SuccessGreen,
                                 fontWeight = FontWeight.Bold
@@ -330,14 +330,15 @@ fun BookingConfirmationScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "90% Balance Payable to Driver",
+                            text = "Remaining Balance Payable to Driver",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
+                        val remainingPayable = (fare.finalEstimatedFare - fare.advanceDepositRequired).coerceAtLeast(0.0)
                         Text(
-                            text = "₹${fare.roundedRemainingBalance}",
+                            text = com.ridemitra.app.domain.model.FareEstimate.formatCurrency(remainingPayable),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -358,7 +359,7 @@ fun BookingConfirmationScreen(
                             )
                         )
                         Text(
-                            text = "₹${fare.roundedFinalFare}",
+                            text = com.ridemitra.app.domain.model.FareEstimate.formatCurrency(fare.finalEstimatedFare),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextMuted
                             )
@@ -386,7 +387,7 @@ fun BookingConfirmationScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Cancellation: 5% total refund (₹${fare.roundedCancellationRefund}) if cancelled >1h prior. Within 1h: Non-refundable.",
+                        text = "Cancellation: 5% total refund (${com.ridemitra.app.domain.model.FareEstimate.formatCurrency(fare.eligibleCancellationRefund)}) if cancelled >1h prior. Within 1h: Non-refundable.",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = Color(0xFF92400E),
                             fontSize = 11.sp

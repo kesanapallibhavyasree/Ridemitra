@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,13 +39,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridemitra.app.data.remote.dto.PassengerRideSearchResponse
 import com.ridemitra.app.domain.model.Airport
 import com.ridemitra.app.domain.model.DriverVehicleInfo
+import com.ridemitra.app.domain.model.FareEstimate
+import com.ridemitra.app.domain.model.RideOptionType
 import com.ridemitra.app.ui.components.AirportIconBadge
 import com.ridemitra.app.ui.components.BadgeVariant
 import com.ridemitra.app.ui.components.RideMitraButton
 import com.ridemitra.app.ui.components.RideMitraCard
 import com.ridemitra.app.ui.components.RideMitraHeader
+import com.ridemitra.app.ui.components.RideMitraOutlinedButton
 import com.ridemitra.app.ui.components.StatusBadge
 import com.ridemitra.app.ui.theme.BackgroundLight
 import com.ridemitra.app.ui.theme.BorderLight
@@ -71,6 +76,12 @@ fun DriverVehicleDetailsScreen(
     driverInfo: DriverVehicleInfo,
     onProceedToFareBreakdown: () -> Unit,
     onBackClick: () -> Unit,
+    selectedRide: PassengerRideSearchResponse? = null,
+    fareEstimate: FareEstimate? = null,
+    rideType: RideOptionType = RideOptionType.SHARED_POOL,
+    isBookingInProgress: Boolean = false,
+    errorMessage: String? = null,
+    onViewItemizedFare: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -299,14 +310,98 @@ fun DriverVehicleDetailsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            if (selectedRide != null && fareEstimate != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                RideMitraCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    elevation = 2.dp
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Ride & Fare Summary (${if (rideType == RideOptionType.SOLO_RIDE) "SOLO_RIDE" else "SHARED_POOL"})",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryNavy
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "${selectedRide.sourceAirportCode} (${selectedRide.pickupTerminal}) → ${selectedRide.destinationName}, ${selectedRide.destinationLocality}",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextPrimary, fontWeight = FontWeight.Medium)
+                        )
+                        Text(
+                            text = "Seats available: ${selectedRide.availableSeats}/${selectedRide.totalOfferedSeats} • Luggage: ${selectedRide.availableLuggageBags} bags",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = BorderLight)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (fareEstimate.isSolo) {
+                            Text(
+                                text = "Original Solo Fare: ${FareEstimate.formatCurrency(fareEstimate.originalFare)} • SOLO10 (-10%): -${FareEstimate.formatCurrency(fareEstimate.discountAmount)}",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                            )
+                            Text(
+                                text = "Discounted Passenger Fare: ${FareEstimate.formatCurrency(fareEstimate.finalEstimatedFare)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                            )
+                        } else {
+                            Text(
+                                text = "Total Ride Fare: ${FareEstimate.formatCurrency(fareEstimate.totalSharedTripFare)} • Your Fare: ${FareEstimate.formatCurrency(fareEstimate.finalEstimatedFare)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "10% Advance Now: ${FareEstimate.formatCurrency(fareEstimate.advanceDepositRequired)} • Remaining 90% at Drop: ${FareEstimate.formatCurrency(fareEstimate.remainingBalancePayable)}",
+                            style = MaterialTheme.typography.bodySmall.copy(color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Policy: Cancel >60m before departure for 5% refund (${FareEstimate.formatCurrency(fareEstimate.eligibleCancellationRefund)}); ≤60m is non-refundable.",
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
+                        )
+                    }
+                }
+            }
 
-            RideMitraButton(
-                text = "Review Itemized Fare Breakdown",
-                onClick = onProceedToFareBreakdown,
-                gradient = PrimaryGradient,
-                trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
-            )
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            if (isBookingInProgress) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = PrimaryNavy)
+                }
+            } else {
+                RideMitraButton(
+                    text = if (selectedRide != null) "Book Ride & Pay 10% Advance" else "Review Itemized Fare Breakdown",
+                    onClick = onProceedToFareBreakdown,
+                    gradient = PrimaryGradient,
+                    trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
+                )
+                if (selectedRide != null && onViewItemizedFare != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    RideMitraOutlinedButton(
+                        text = "View Itemized Fare Breakdown",
+                        onClick = onViewItemizedFare,
+                        borderColor = RoyalBlue,
+                        textColor = RoyalBlue
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

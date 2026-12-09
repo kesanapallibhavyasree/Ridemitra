@@ -50,13 +50,22 @@ data class PassengerUiState(
     val selectedMatchItem: RideMatchItemResponse? = null,
     val isLoadingBookings: Boolean = false,
     val bookings: List<BookingResponse> = emptyList(),
-    val isCheckoutInProgress: Boolean = false,
+    val refundsByBookingId: Map<Long, RefundResponse> = emptyMap(),
+    val isCreatingBooking: Boolean = false,
+    val isInitiatingPayment: Boolean = false,
+    val isVerifyingPayment: Boolean = false,
+    val pendingBooking: BookingResponse? = null,
+    val initiatedPayment: PaymentResponse? = null,
+    val paymentFailureReason: String? = null,
     val confirmedBooking: BookingResponse? = null,
     val lastPayment: PaymentResponse? = null,
     val lastCancellation: BookingCancellationResponse? = null,
     val selectedRefund: RefundResponse? = null,
     val errorMessage: String? = null
 ) {
+    val isCheckoutInProgress: Boolean
+        get() = isInitiatingPayment || isVerifyingPayment
+
     val activeRideBookings: List<RideBooking>
         get() = bookings
             .filter { it.status == "PENDING_PAYMENT" || it.status == "CONFIRMED" }
@@ -159,7 +168,7 @@ class PassengerViewModel(
                 destinationLocality = destination.locality,
                 preferredDepartureTime = departureTime,
                 maxEarlyMinutes = 45,
-                maxWaitingMinutes = preferences.maxWaitingMinutes.coerceIn(15, 240),
+                maxWaitingMinutes = preferences.maxWaitingMinutes.coerceIn(120, 240),
                 maxStraightLineDistanceKm = preferences.maxDetourMinutes.toDouble().coerceIn(1.0, 50.0),
                 requestedSeats = preferences.passengerCount.coerceIn(1, 7),
                 requiredLuggageBags = luggageCount,
@@ -170,10 +179,45 @@ class PassengerViewModel(
 
             when (val res = safeApiCall { passengerApi.findMatches(request) }) {
                 is ApiResult.Success -> {
-                    val best = res.data.matches.firstOrNull() ?: res.data.alternatives.firstOrNull()
+                    var matchResponse = res.data
+                    if (matchResponse.matches.isEmpty() && matchResponse.alternatives.isEmpty()) {
+                        val searchRes = safeApiCall {
+                            passengerApi.searchRides(
+                                airportCode = airport.code,
+                                minSeats = preferences.passengerCount.coerceIn(1, 7),
+                                page = 0,
+                                size = 15
+                            )
+                        }
+                        if (searchRes is ApiResult.Success && searchRes.data.content.isNotEmpty()) {
+                            val eligibleAlt = searchRes.data.content
+                                .filter { r ->
+                                    r.availableLuggageBags >= luggageCount &&
+                                        (preferences.rideType != RideOptionType.SOLO_RIDE || r.availableSeats == r.totalOfferedSeats)
+                                }
+                                .map { r ->
+                                    RideMatchItemResponse(
+                                        ride = r,
+                                        matchScore = 60.0,
+                                        matchQuality = "ALTERNATIVE",
+                                        matchReasons = listOf("Scheduled ride from ${r.sourceAirportCode} (${r.pickupTerminal})")
+                                    )
+                                }
+                            if (eligibleAlt.isNotEmpty()) {
+                                matchResponse = RideMatchResponse(
+                                    exactMatchCount = 0,
+                                    alternativeCount = eligibleAlt.size,
+                                    matches = emptyList(),
+                                    alternatives = eligibleAlt,
+                                    summaryMessage = "Showing ${eligibleAlt.size} eligible scheduled ride(s) from ${airport.code}."
+                                )
+                            }
+                        }
+                    }
+                    val best = matchResponse.matches.firstOrNull() ?: matchResponse.alternatives.firstOrNull()
                     _uiState.value = _uiState.value.copy(
                         isMatching = false,
-                        matchResponse = res.data,
+                        matchResponse = matchResponse,
                         selectedMatchItem = best
                     )
                     onComplete()
@@ -191,18 +235,44 @@ class PassengerViewModel(
     }
 
     fun selectMatchItem(item: RideMatchItemResponse) {
-        _uiState.value = _uiState.value.copy(selectedMatchItem = item)
+        _uiState.value = _uiState.value.copy(
+            selectedMatchItem = item,
+            pendingBooking = null,
+            initiatedPayment = null,
+            confirmedBooking = null,
+            paymentFailureReason = null,
+            errorMessage = null
+        )
     }
 
-    fun createBookingAndPayAdvance(
+    fun setPendingBookingForPayment(booking: BookingResponse) {
+        val currentPaymentMatches = _uiState.value.initiatedPayment?.bookingId == booking.bookingId
+        _uiState.value = _uiState.value.copy(
+            pendingBooking = booking,
+            initiatedPayment = if (currentPaymentMatches) _uiState.value.initiatedPayment else null,
+            confirmedBooking = null,
+            paymentFailureReason = null,
+            errorMessage = null
+        )
+    }
+
+    fun createPendingBooking(
         rideId: Long,
         requestedSeats: Int,
         luggage: LuggageOption,
         rideType: RideOptionType,
+        idempotencyKey: String,
         onSuccess: (BookingResponse) -> Unit
     ) {
+        if (_uiState.value.isCreatingBooking) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCheckoutInProgress = true, errorMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isCreatingBooking = true,
+                errorMessage = null,
+                paymentFailureReason = null,
+                initiatedPayment = null,
+                confirmedBooking = null
+            )
             val luggageBags = when (luggage) {
                 LuggageOption.HANDBAG_ONLY -> 0
                 LuggageOption.ONE_TROLLEY -> 1
@@ -213,43 +283,183 @@ class PassengerViewModel(
                 requestedSeats = requestedSeats,
                 luggageBagsBooked = luggageBags,
                 rideOptionType = rideType.name,
-                idempotencyKey = "bk-${UUID.randomUUID()}"
+                idempotencyKey = idempotencyKey
             )
-            val bookingResult = safeApiCall { passengerApi.createBooking(bookingReq) }
-            if (bookingResult is ApiResult.Error) {
+            when (val bookingResult = safeApiCall { passengerApi.createBooking(bookingReq) }) {
+                is ApiResult.Success -> {
+                    val created = bookingResult.data
+                    if (created.status == "CANCELLED" || created.status == "EXPIRED") {
+                        _uiState.value = _uiState.value.copy(
+                            isCreatingBooking = false,
+                            pendingBooking = null,
+                            initiatedPayment = null,
+                            confirmedBooking = null,
+                            errorMessage = created.cancellationReason
+                                ?: "Booking ${created.bookingReference} is ${created.status}. Please create a new booking."
+                        )
+                        loadBookings()
+                    } else {
+                        _uiState.value = _uiState.value.copy(
+                            isCreatingBooking = false,
+                            pendingBooking = created,
+                            initiatedPayment = null,
+                            confirmedBooking = if (created.status == "CONFIRMED") created else null
+                        )
+                        loadBookings()
+                        onSuccess(created)
+                    }
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isCreatingBooking = false,
+                        errorMessage = bookingResult.message
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Step 1 on the Payment Screen: creates or reuses an INITIATED payment order without verifying
+     * or confirming the booking. Explicit passenger click on "Pay Test Advance" is required next.
+     */
+    fun initiateAdvancePaymentOrder(
+        bookingId: Long,
+        paymentIdempotencyKey: String = "pay-adv-$bookingId"
+    ) {
+        if (_uiState.value.isInitiatingPayment || _uiState.value.isVerifyingPayment) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isInitiatingPayment = true,
+                errorMessage = null,
+                paymentFailureReason = null
+            )
+
+            val latestBooking = when (val bookingRes = safeApiCall { passengerApi.getBooking(bookingId) }) {
+                is ApiResult.Success -> bookingRes.data
+                is ApiResult.Error -> _uiState.value.pendingBooking
+            }
+
+            if (latestBooking != null && latestBooking.status == "CONFIRMED") {
                 _uiState.value = _uiState.value.copy(
-                    isCheckoutInProgress = false,
-                    errorMessage = bookingResult.message
+                    isInitiatingPayment = false,
+                    pendingBooking = null,
+                    confirmedBooking = latestBooking
                 )
                 return@launch
             }
-            val createdBooking = (bookingResult as ApiResult.Success).data
 
-            // Initiate 10% advance deposit on backend
-            val initReq = InitiatePaymentRequest(
-                bookingId = createdBooking.bookingId,
-                paymentType = "ADVANCE_DEPOSIT",
-                idempotencyKey = "pay-${UUID.randomUUID()}"
-            )
-            val initResult = safeApiCall { passengerApi.initiatePayment(initReq) }
-            if (initResult is ApiResult.Error) {
+            if (latestBooking != null && latestBooking.status != "PENDING_PAYMENT") {
                 _uiState.value = _uiState.value.copy(
-                    isCheckoutInProgress = false,
-                    confirmedBooking = createdBooking,
-                    errorMessage = "Booking created (${createdBooking.bookingReference}), payment initiation failed: ${initResult.message}"
+                    isInitiatingPayment = false,
+                    pendingBooking = latestBooking,
+                    paymentFailureReason = latestBooking.cancellationReason ?: "Booking is ${latestBooking.status}."
                 )
                 loadBookings()
                 return@launch
             }
-            val initiatedPayment = (initResult as ApiResult.Success).data
-            val gatewayOrderId = initiatedPayment.gatewayOrderId.orEmpty()
+
+            val existingPayments = safeApiCall { passengerApi.getBookingPayments(bookingId) }
+            if (existingPayments is ApiResult.Success) {
+                val activeInitiated = existingPayments.data.lastOrNull {
+                    it.paymentType == "ADVANCE_DEPOSIT" && it.status == "INITIATED"
+                }
+                if (activeInitiated != null) {
+                    _uiState.value = _uiState.value.copy(
+                        isInitiatingPayment = false,
+                        pendingBooking = latestBooking ?: _uiState.value.pendingBooking,
+                        initiatedPayment = activeInitiated
+                    )
+                    return@launch
+                }
+            }
+
+            val initReq = InitiatePaymentRequest(
+                bookingId = bookingId,
+                paymentType = "ADVANCE_DEPOSIT",
+                idempotencyKey = paymentIdempotencyKey
+            )
+            when (val initResult = safeApiCall { passengerApi.initiatePayment(initReq) }) {
+                is ApiResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isInitiatingPayment = false,
+                        pendingBooking = latestBooking ?: _uiState.value.pendingBooking,
+                        initiatedPayment = initResult.data
+                    )
+                }
+                is ApiResult.Error -> {
+                    val refreshedAfterErr = when (val bRes = safeApiCall { passengerApi.getBooking(bookingId) }) {
+                        is ApiResult.Success -> bRes.data
+                        is ApiResult.Error -> latestBooking ?: _uiState.value.pendingBooking
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        isInitiatingPayment = false,
+                        pendingBooking = refreshedAfterErr,
+                        paymentFailureReason = initResult.message,
+                        errorMessage = initResult.message
+                    )
+                    loadBookings()
+                }
+            }
+        }
+    }
+
+    /**
+     * Step 2 on the Payment Screen: runs ONLY when the passenger explicitly clicks "Pay Test Advance".
+     * Calls backend verifyPayment and confirms navigation solely when backend returns CAPTURED + CONFIRMED.
+     */
+    fun verifyAdvancePayment(
+        bookingId: Long,
+        paymentIdempotencyKey: String = "pay-adv-$bookingId",
+        onConfirmed: (BookingResponse) -> Unit
+    ) {
+        if (_uiState.value.isVerifyingPayment || _uiState.value.isInitiatingPayment) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isVerifyingPayment = true,
+                errorMessage = null,
+                paymentFailureReason = null
+            )
+
+            var orderPayment = _uiState.value.initiatedPayment?.takeIf {
+                it.bookingId == bookingId && it.status == "INITIATED" && !it.gatewayOrderId.isNullOrBlank()
+            }
+            if (orderPayment == null) {
+                val initReq = InitiatePaymentRequest(
+                    bookingId = bookingId,
+                    paymentType = "ADVANCE_DEPOSIT",
+                    idempotencyKey = paymentIdempotencyKey
+                )
+                when (val initRes = safeApiCall { passengerApi.initiatePayment(initReq) }) {
+                    is ApiResult.Success -> {
+                        orderPayment = initRes.data
+                        _uiState.value = _uiState.value.copy(initiatedPayment = orderPayment)
+                    }
+                    is ApiResult.Error -> {
+                        val latestBooking = when (val bRes = safeApiCall { passengerApi.getBooking(bookingId) }) {
+                            is ApiResult.Success -> bRes.data
+                            is ApiResult.Error -> _uiState.value.pendingBooking
+                        }
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            pendingBooking = latestBooking,
+                            paymentFailureReason = initRes.message,
+                            errorMessage = initRes.message
+                        )
+                        loadBookings()
+                        return@launch
+                    }
+                }
+            }
+
+            val gatewayOrderId = orderPayment.gatewayOrderId.orEmpty()
             val sandboxPaymentId = "pay_sbx_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val signature = SandboxPaymentHelper.computePaymentSignature(gatewayOrderId, sandboxPaymentId)
 
             val verifyResult = safeApiCall {
                 passengerApi.verifyPayment(
                     VerifyPaymentRequest(
-                        transactionReference = initiatedPayment.transactionReference,
+                        transactionReference = orderPayment.transactionReference,
                         gatewayOrderId = gatewayOrderId,
                         gatewayPaymentId = sandboxPaymentId,
                         gatewaySignature = signature
@@ -258,29 +468,118 @@ class PassengerViewModel(
             }
             when (verifyResult) {
                 is ApiResult.Success -> {
-                    val refreshedBooking = when (val refreshed = safeApiCall { passengerApi.getBooking(createdBooking.bookingId) }) {
-                        is ApiResult.Success -> refreshed.data
-                        is ApiResult.Error -> createdBooking.copy(
-                            status = "CONFIRMED",
-                            paidAmount = verifyResult.data.amount
+                    val payment = verifyResult.data
+                    val bookingRes = safeApiCall { passengerApi.getBooking(bookingId) }
+                    val refreshedBooking = (bookingRes as? ApiResult.Success)?.data
+                    if (payment.status == "CAPTURED" && refreshedBooking?.status == "CONFIRMED") {
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            pendingBooking = null,
+                            initiatedPayment = payment,
+                            confirmedBooking = refreshedBooking,
+                            lastPayment = payment
                         )
+                        loadBookings()
+                        onConfirmed(refreshedBooking)
+                    } else {
+                        val msg = if (refreshedBooking != null && refreshedBooking.status != "CONFIRMED") {
+                            "Payment status: ${payment.status}, booking status: ${refreshedBooking.status}."
+                        } else {
+                            (bookingRes as? ApiResult.Error)?.message ?: "Unable to verify confirmed booking state."
+                        }
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            pendingBooking = refreshedBooking ?: _uiState.value.pendingBooking,
+                            initiatedPayment = payment,
+                            confirmedBooking = null,
+                            paymentFailureReason = msg,
+                            errorMessage = msg
+                        )
+                        loadBookings()
                     }
-                    _uiState.value = _uiState.value.copy(
-                        isCheckoutInProgress = false,
-                        confirmedBooking = refreshedBooking,
-                        lastPayment = verifyResult.data
-                    )
-                    loadBookings()
-                    onSuccess(refreshedBooking)
                 }
                 is ApiResult.Error -> {
+                    val latestBooking = (safeApiCall { passengerApi.getBooking(bookingId) } as? ApiResult.Success)?.data
+                    val latestPayments = (safeApiCall { passengerApi.getBookingPayments(bookingId) } as? ApiResult.Success)?.data
                     _uiState.value = _uiState.value.copy(
-                        isCheckoutInProgress = false,
+                        isVerifyingPayment = false,
+                        pendingBooking = latestBooking ?: _uiState.value.pendingBooking,
+                        initiatedPayment = latestPayments?.lastOrNull() ?: _uiState.value.initiatedPayment,
+                        confirmedBooking = null,
+                        paymentFailureReason = verifyResult.message,
                         errorMessage = "Payment verification failed: ${verifyResult.message}"
                     )
                     loadBookings()
                 }
             }
+        }
+    }
+
+    /**
+     * Explicit Sandbox failure test: sends an invalid HMAC signature so the backend rejects it,
+     * marks the payment FAILED, and releases reserved seats without confirming the booking.
+     */
+    fun simulateFailedSandboxPayment(
+        bookingId: Long,
+        paymentIdempotencyKey: String = "pay-adv-$bookingId"
+    ) {
+        if (_uiState.value.isVerifyingPayment || _uiState.value.isInitiatingPayment) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isVerifyingPayment = true,
+                errorMessage = null,
+                paymentFailureReason = null
+            )
+            var orderPayment = _uiState.value.initiatedPayment?.takeIf {
+                it.bookingId == bookingId && it.status == "INITIATED" && !it.gatewayOrderId.isNullOrBlank()
+            }
+            if (orderPayment == null) {
+                val initRes = safeApiCall {
+                    passengerApi.initiatePayment(
+                        InitiatePaymentRequest(bookingId, "ADVANCE_DEPOSIT", paymentIdempotencyKey)
+                    )
+                }
+                if (initRes is ApiResult.Success) {
+                    orderPayment = initRes.data
+                } else {
+                    val errMsg = (initRes as ApiResult.Error).message
+                    val latestBooking = (safeApiCall { passengerApi.getBooking(bookingId) } as? ApiResult.Success)?.data
+                    _uiState.value = _uiState.value.copy(
+                        isVerifyingPayment = false,
+                        pendingBooking = latestBooking ?: _uiState.value.pendingBooking,
+                        paymentFailureReason = errMsg,
+                        errorMessage = errMsg
+                    )
+                    loadBookings()
+                    return@launch
+                }
+            }
+
+            val verifyRes = safeApiCall {
+                passengerApi.verifyPayment(
+                    VerifyPaymentRequest(
+                        transactionReference = orderPayment.transactionReference,
+                        gatewayOrderId = orderPayment.gatewayOrderId.orEmpty(),
+                        gatewayPaymentId = "pay_sbx_failed",
+                        gatewaySignature = "invalid_sandbox_signature"
+                    )
+                )
+            }
+            val latestBooking = (safeApiCall { passengerApi.getBooking(bookingId) } as? ApiResult.Success)?.data
+            val latestPayments = (safeApiCall { passengerApi.getBookingPayments(bookingId) } as? ApiResult.Success)?.data
+            val failureText = (verifyRes as? ApiResult.Error)?.message ?: "Sandbox payment failed; reserved seats released."
+            _uiState.value = _uiState.value.copy(
+                isVerifyingPayment = false,
+                pendingBooking = latestBooking ?: _uiState.value.pendingBooking,
+                initiatedPayment = latestPayments?.lastOrNull() ?: orderPayment.copy(
+                    status = "FAILED",
+                    failureReason = failureText
+                ),
+                confirmedBooking = null,
+                paymentFailureReason = failureText,
+                errorMessage = failureText
+            )
+            loadBookings()
         }
     }
 
@@ -310,10 +609,17 @@ class PassengerViewModel(
             val validReason = if (reason.trim().length >= 10) reason.trim() else "Passenger cancelled booking via RideMitra app."
             when (val res = safeApiCall { passengerApi.cancelBooking(bookingId, CancelBookingRequest(validReason)) }) {
                 is ApiResult.Success -> {
+                    val currentPending = _uiState.value.pendingBooking
+                    val currentConfirmed = _uiState.value.confirmedBooking
+                    val updatedRefunds = _uiState.value.refundsByBookingId.toMutableMap()
+                    updatedRefunds[bookingId] = res.data.refund
                     _uiState.value = _uiState.value.copy(
                         isLoadingBookings = false,
+                        pendingBooking = if (currentPending?.bookingId == bookingId) res.data.booking else currentPending,
+                        confirmedBooking = if (currentConfirmed?.bookingId == bookingId) null else currentConfirmed,
                         lastCancellation = res.data,
-                        selectedRefund = res.data.refund
+                        selectedRefund = res.data.refund,
+                        refundsByBookingId = updatedRefunds
                     )
                     loadBookings()
                     onResult(res.data)
@@ -331,7 +637,14 @@ class PassengerViewModel(
     fun loadRefundForBooking(bookingId: Long) {
         viewModelScope.launch {
             when (val res = safeApiCall { passengerApi.getBookingRefund(bookingId) }) {
-                is ApiResult.Success -> _uiState.value = _uiState.value.copy(selectedRefund = res.data)
+                is ApiResult.Success -> {
+                    val updatedMap = _uiState.value.refundsByBookingId.toMutableMap()
+                    updatedMap[bookingId] = res.data
+                    _uiState.value = _uiState.value.copy(
+                        selectedRefund = res.data,
+                        refundsByBookingId = updatedMap
+                    )
+                }
                 is ApiResult.Error -> _uiState.value = _uiState.value.copy(errorMessage = res.message)
             }
         }
@@ -352,6 +665,8 @@ class PassengerViewModel(
             val advance = ((total * 0.10) * 100.0).roundToInt() / 100.0
             val remaining = ((total - advance) * 100.0).roundToInt() / 100.0
             val refund = ((total * 0.05) * 100.0).roundToInt() / 100.0
+            val totalTripFare = ((ride.farePerPassenger * ride.totalOfferedSeats) * 100.0).roundToInt() / 100.0
+            val sharingCount = if (rideType == RideOptionType.SOLO_RIDE) 1 else (ride.totalOfferedSeats - ride.availableSeats + requestedSeats).coerceAtLeast(1)
             return FareEstimate(
                 originalFare = original,
                 discountAmount = discount,
@@ -366,7 +681,9 @@ class PassengerViewModel(
                 distanceCharge = 0.0,
                 timeCharge = 0.0,
                 airportTollFee = 0.0,
-                isConfirmed = false
+                isConfirmed = false,
+                sharingPassengerCount = sharingCount,
+                totalSharedTripFare = totalTripFare
             )
         }
     }
@@ -398,6 +715,11 @@ fun BookingResponse.toDomainRideBooking(): RideBooking {
     } catch (_: Exception) {
         departureTime
     }
+    val departureMillis = try {
+        Instant.parse(departureTime).toEpochMilli()
+    } catch (_: Exception) {
+        System.currentTimeMillis() + 3600_000L * 2
+    }
     val optionType = if (rideOptionType.equals("SOLO_RIDE", ignoreCase = true)) {
         RideOptionType.SOLO_RIDE
     } else {
@@ -408,8 +730,19 @@ fun BookingResponse.toDomainRideBooking(): RideBooking {
         luggageBagsBooked == 1 -> LuggageOption.ONE_TROLLEY
         else -> LuggageOption.TWO_OR_MORE
     }
+    val remainingPayable = if (paidAmount > 0.0) {
+        (finalAmount - paidAmount).coerceAtLeast(0.0)
+    } else {
+        remainingAmount
+    }
+    val refundEligible = if (paidAmount > 0.0) {
+        minOf(((finalAmount * 0.05) * 100.0).roundToInt() / 100.0, paidAmount)
+    } else {
+        0.0
+    }
     return RideBooking(
         bookingId = bookingId.toString(),
+        bookingReference = bookingReference,
         airport = airport,
         terminal = pickupTerminal,
         pickupPillar = pickupPillar ?: "$pickupTerminal Pillar",
@@ -419,9 +752,9 @@ fun BookingResponse.toDomainRideBooking(): RideBooking {
             originalFare = originalAmount,
             discountAmount = discountAmount,
             finalEstimatedFare = finalAmount,
-            advanceDepositRequired = if (paidAmount > 0) paidAmount else advanceAmount,
-            remainingBalancePayable = remainingAmount,
-            eligibleCancellationRefund = ((finalAmount * 0.05) * 100.0).roundToInt() / 100.0,
+            advanceDepositRequired = if (paidAmount > 0.0) paidAmount else advanceAmount,
+            remainingBalancePayable = remainingPayable,
+            eligibleCancellationRefund = refundEligible,
             routeDistanceKm = destination.distanceKm,
             routeDurationMinutes = destination.estimatedDurationMinutes,
             isSolo = optionType == RideOptionType.SOLO_RIDE,
@@ -433,6 +766,7 @@ fun BookingResponse.toDomainRideBooking(): RideBooking {
         ),
         status = mappedStatus,
         scheduledDepartureTime = formattedDeparture,
+        departureTimestampMs = departureMillis,
         passengerCount = requestedSeats,
         luggage = luggage,
         driverVehicleInfo = DriverVehicleInfo(

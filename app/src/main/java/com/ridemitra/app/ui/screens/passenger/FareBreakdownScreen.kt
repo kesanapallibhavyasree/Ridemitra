@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridemitra.app.data.remote.dto.BookingResponse
 import com.ridemitra.app.domain.model.Airport
 import com.ridemitra.app.domain.model.Destination
 import com.ridemitra.app.domain.model.FareEstimate
@@ -78,6 +79,7 @@ fun FareBreakdownScreen(
     fare: FareEstimate,
     onProceedToConfirmation: () -> Unit,
     onBackClick: () -> Unit,
+    pendingBooking: BookingResponse? = null,
     isLoading: Boolean = false,
     errorMessage: String? = null,
     modifier: Modifier = Modifier
@@ -90,8 +92,8 @@ fun FareBreakdownScreen(
             .background(BackgroundLight)
     ) {
         RideMitraHeader(
-            title = "14. Itemized Fare Breakdown",
-            subtitle = "Guaranteed transparent pricing before confirmation",
+            title = if (pendingBooking != null) "Pending Booking Receipt" else "14. Itemized Fare Breakdown",
+            subtitle = if (pendingBooking != null) "Ref ${pendingBooking.bookingReference} • Seats Reserved (Awaiting Payment)" else "Review transparent pricing before booking",
             onBackClick = onBackClick
         )
 
@@ -140,8 +142,19 @@ fun FareBreakdownScreen(
                         }
 
                         StatusBadge(
-                            text = if (fare.isSolo) "SOLO CAB" else "CARPOOL",
-                            variant = if (fare.isSolo) BadgeVariant.TEAL else BadgeVariant.ROYAL
+                            text = pendingBooking?.status ?: if (fare.isSolo) "SOLO CAB" else "CARPOOL",
+                            variant = if (pendingBooking != null) BadgeVariant.WARNING else if (fare.isSolo) BadgeVariant.TEAL else BadgeVariant.ROYAL
+                        )
+                    }
+
+                    if (pendingBooking != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Booking Ref: ${pendingBooking.bookingReference} • ${pendingBooking.seatsBooked} seat(s) & ${pendingBooking.luggageBagsBooked} bag(s) reserved until ${pendingBooking.paymentExpiresAt.take(19)}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = RoyalBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         )
                     }
 
@@ -149,39 +162,41 @@ fun FareBreakdownScreen(
                     HorizontalDivider(color = BorderLight)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    FareItemRow("Base Airport Flag-Down", "₹${fare.baseFare.toInt()}")
-                    FareItemRow("Distance Charge (${fare.routeDistanceKm} km @ ₹16.5/km)", "₹${fare.distanceCharge.toInt()}")
-                    FareItemRow("Time & Congestion (~${fare.routeDurationMinutes} mins @ ₹2/min)", "₹${fare.timeCharge.toInt()}")
-                    FareItemRow("${airport.code} Commercial Toll & Parking", "₹${fare.airportTollFee.toInt()}")
-
-                    if (fare.isSolo && fare.discountAmount > 0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        FareItemRow(
-                            title = "10% Platform Solo Promo Discount",
-                            amount = "- ₹${fare.roundedDiscountAmount}",
-                            isDiscount = true
-                        )
+                    if (fare.isSolo) {
+                        FareItemRow("Original Dedicated Solo Fare", FareEstimate.formatCurrency(fare.originalFare))
+                        if (fare.discountAmount > 0) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FareItemRow(
+                                title = "10% Platform SOLO10 Discount",
+                                amount = "- ${FareEstimate.formatCurrency(fare.discountAmount)}",
+                                isDiscount = true
+                            )
+                        }
+                    } else {
+                        FareItemRow("Total Shared Ride Fare", FareEstimate.formatCurrency(fare.totalSharedTripFare))
+                        FareItemRow("Passengers Sharing", "${fare.sharingPassengerCount} passenger(s)")
+                        FareItemRow("Individual Passenger Fare", FareEstimate.formatCurrency(fare.finalEstimatedFare))
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
                     HorizontalDivider(color = BorderLight)
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Total Estimated Fare
+                    // Total Passenger Fare
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Total Estimated Fare",
+                            text = if (fare.isSolo) "Final Passenger Fare" else "Your Shared Fare",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = PrimaryNavy
                             )
                         )
                         Text(
-                            text = "₹${fare.roundedFinalFare}",
+                            text = FareEstimate.formatCurrency(fare.finalEstimatedFare),
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PrimaryNavy
@@ -216,7 +231,7 @@ fun FareBreakdownScreen(
                             )
                         )
                         Text(
-                            text = "₹${fare.roundedAdvanceDeposit}",
+                            text = FareEstimate.formatCurrency(fare.advanceDepositRequired),
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF166534)
@@ -225,7 +240,7 @@ fun FareBreakdownScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Remaining balance of ₹${fare.roundedRemainingBalance} (90%) is payable directly to your driver upon arrival at destination.",
+                        text = "Remaining balance of ${FareEstimate.formatCurrency(fare.remainingBalancePayable)} (90%) is payable directly to your driver upon arrival at destination.",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = Color(0xFF15803D),
                             fontSize = 11.sp,
@@ -263,7 +278,7 @@ fun FareBreakdownScreen(
                             )
                         )
                         Text(
-                            text = "• Cancel > 1 hour before pickup: 5% of total ride fare refunded (₹${fare.roundedCancellationRefund}).\n• Cancel <= 1 hour before pickup: Non-refundable (0% refund).\n• Post scheduled departure: Non-refundable (0% refund).",
+                            text = "• Cancel > 1 hour before pickup: 5% of total ride fare refunded (${FareEstimate.formatCurrency(fare.eligibleCancellationRefund)}).\n• Cancel <= 1 hour before pickup: Non-refundable (0% refund).\n• Post scheduled departure: Non-refundable (0% refund).",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color(0xFFB45309),
                                 fontSize = 11.sp,
@@ -292,7 +307,7 @@ fun FareBreakdownScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "RideMitra funds your 10% promo discount. Driver receives their full agreed payout of ₹${fare.roundedOriginalFare}.",
+                            text = "RideMitra funds your 10% SOLO10 discount. Driver receives their full agreed payout of ${FareEstimate.formatCurrency(fare.originalFare)}.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = RoyalBlue,
                                 fontWeight = FontWeight.Medium,
@@ -325,7 +340,11 @@ fun FareBreakdownScreen(
                 }
             } else {
                 RideMitraButton(
-                    text = "Pay 10% Advance (₹${fare.roundedAdvanceDeposit}) & Confirm",
+                    text = if (pendingBooking == null) {
+                        "Book Ride & Proceed to Payment"
+                    } else {
+                        "Proceed to Advance Payment (${FareEstimate.formatCurrency(fare.advanceDepositRequired)})"
+                    },
                     onClick = onProceedToConfirmation,
                     gradient = PrimaryGradient,
                     trailingIcon = Icons.AutoMirrored.Filled.ArrowForward

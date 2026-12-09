@@ -103,6 +103,8 @@ fun AdminLoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -331,7 +333,7 @@ fun AdminLoginScreen(
                     }
 
                     // Error message
-                    errorMessage?.let { msg ->
+                    effectiveError?.let { msg ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier
@@ -358,8 +360,10 @@ fun AdminLoginScreen(
                             .height(52.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PrimaryNavy,
-                            disabledContainerColor = PrimaryNavy.copy(alpha = 0.5f)
+                            containerColor = RoyalBlue,
+                            contentColor = Color.White,
+                            disabledContainerColor = RoyalBlue.copy(alpha = 0.5f),
+                            disabledContentColor = Color.White
                         )
                     ) {
                         if (isLoading) {

@@ -67,7 +67,7 @@ public record BookingResponse(
                 booking.getDiscountAmount(),
                 booking.getFinalAmount(),
                 booking.getAdvanceAmount(),
-                booking.getRemainingAmount(),
+                booking.getEffectiveRemainingAmount(),
                 booking.getPaidAmount(),
                 booking.getStatus(),
                 booking.getPaymentExpiresAt(),

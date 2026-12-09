@@ -134,7 +134,7 @@ public class PaymentService {
         return PaymentResponse.from(saved != null ? saved : payment, booking);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = InvalidRequestException.class)
     public PaymentResponse verifyPayment(String authenticatedEmail, VerifyPaymentRequest request) {
         BookingService.PassengerContext passenger = bookingService.resolveActivePassenger(authenticatedEmail);
         Payment payment = paymentRepository.findByTransactionReferenceWithBooking(request.transactionReference().trim())
@@ -193,6 +193,22 @@ public class PaymentService {
             throw new InvalidRequestException("Cannot capture payment for a booking in terminal status: " + booking.getStatus());
         }
 
+        Optional<Payment> existingTypeCapture = paymentRepository.findFirstByBookingIdAndPaymentTypeAndStatus(
+                booking.getId(),
+                payment.getPaymentType(),
+                PaymentStatus.CAPTURED
+        );
+        if (existingTypeCapture.isPresent() && !existingTypeCapture.get().getId().equals(payment.getId())) {
+            payment.markFailed("Duplicate payment capture prevented; " + payment.getPaymentType() + " is already captured.");
+            paymentRepository.save(payment);
+            throw new InvalidRequestException(payment.getPaymentType() + " payment is already CAPTURED for this booking.");
+        }
+        if (booking.getPaidAmount().add(payment.getAmount()).compareTo(booking.getFinalAmount()) > 0) {
+            payment.markFailed("Payment capture would exceed total booking fare.");
+            paymentRepository.save(payment);
+            throw new InvalidRequestException("Captured payment total cannot exceed the final booking fare.");
+        }
+
         payment.markCaptured(request.gatewayPaymentId(), now);
         booking.recordPaidAmount(payment.getAmount());
         if (booking.getStatus() == BookingStatus.PENDING_PAYMENT) {
@@ -249,9 +265,19 @@ public class PaymentService {
                 bookingRepository.save(booking);
             }
 
+            Optional<Payment> existingTypeCapture = paymentRepository.findFirstByBookingIdAndPaymentTypeAndStatus(
+                    booking.getId(),
+                    payment.getPaymentType(),
+                    PaymentStatus.CAPTURED
+            );
+            boolean duplicateTypeOrOverpay = (existingTypeCapture.isPresent()
+                    && !existingTypeCapture.get().getId().equals(payment.getId()))
+                    || booking.getPaidAmount().add(payment.getAmount()).compareTo(booking.getFinalAmount()) > 0;
+
             boolean bookingIneligible = booking.getStatus().isTerminal()
                     || ride.getStatus() == RideStatus.CANCELLED
-                    || ride.getStatus() == RideStatus.COMPLETED;
+                    || ride.getStatus() == RideStatus.COMPLETED
+                    || duplicateTypeOrOverpay;
 
             if (bookingIneligible) {
                 payment.markCaptured(gatewayPaymentId, now);
@@ -328,7 +354,11 @@ public class PaymentService {
             if (booking.getStatus() != BookingStatus.CONFIRMED) {
                 throw new InvalidRequestException("Remaining balance can only be paid after booking is CONFIRMED.");
             }
-            return booking.getRemainingAmount();
+            BigDecimal due = booking.getFinalAmount().subtract(booking.getPaidAmount()).max(BigDecimal.ZERO);
+            if (due.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new InvalidRequestException("Booking balance is already fully paid.");
+            }
+            return due;
         }
         throw new InvalidRequestException("Unsupported payment type: " + paymentType);
     }

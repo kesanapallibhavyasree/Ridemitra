@@ -38,6 +38,7 @@ sealed class Screen(val route: String) {
     object MatchingResults : Screen("passenger_matching_results")
     object DriverVehicleDetails : Screen("passenger_driver_vehicle")
     object FareBreakdown : Screen("passenger_fare_breakdown")
+    object Payment : Screen("passenger_advance_payment")
     object BookingConfirmation : Screen("passenger_booking_confirmation")
     object RideHistory : Screen("passenger_ride_history")
     object PassengerNotifications : Screen("passenger_notifications")

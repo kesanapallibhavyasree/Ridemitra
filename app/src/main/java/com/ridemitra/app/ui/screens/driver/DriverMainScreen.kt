@@ -115,6 +115,12 @@ fun DriverMainScreen(
         driverViewModel.loadDriverData()
     }
 
+    LaunchedEffect(currentTab, flowMode) {
+        if (flowMode == DriverFlowMode.DASHBOARD) {
+            driverViewModel.loadDriverData()
+        }
+    }
+
     LaunchedEffect(driverState.errorMessage, driverState.infoMessage) {
         val msg = driverState.errorMessage ?: driverState.infoMessage
         if (!msg.isNullOrBlank()) {
@@ -303,6 +309,7 @@ fun DriverMainScreen(
                                 DriverScheduledRidesScreen(
                                     rides = driverState.rides,
                                     rideBookingsMap = driverState.selectedRideBookings,
+                                    allBookings = driverState.allBookings,
                                     isEligibleForBookings = isEligibleForBookings,
                                     isLoading = driverState.isLoading,
                                     isPublishing = driverState.isPublishingRide,

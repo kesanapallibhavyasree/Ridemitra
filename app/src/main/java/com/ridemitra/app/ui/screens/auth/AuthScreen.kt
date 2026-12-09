@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -57,6 +59,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ridemitra.app.ui.theme.BackgroundLight
 import com.ridemitra.app.ui.theme.ErrorRed
 import com.ridemitra.app.ui.theme.PrimaryNavy
+import com.ridemitra.app.ui.theme.RoyalBlue
+import com.ridemitra.app.ui.theme.TextPrimary
 import com.ridemitra.app.ui.theme.TextSecondary
 import com.ridemitra.app.ui.theme.WarningAmber
 import com.ridemitra.app.ui.viewmodel.AuthViewModel
@@ -150,6 +154,8 @@ fun AuthScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -316,13 +322,15 @@ fun AuthScreen(
                         onClick = { submit() },
                         enabled = !uiState.isLoading,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PrimaryNavy,
-                            contentColor = Color.White
+                            containerColor = RoyalBlue,
+                            contentColor = Color.White,
+                            disabledContainerColor = RoyalBlue.copy(alpha = 0.5f),
+                            disabledContentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(52.dp)
                     ) {
                         if (uiState.isLoading) {
                             CircularProgressIndicator(
@@ -333,6 +341,8 @@ fun AuthScreen(
                         } else {
                             Text(
                                 text = if (selectedTab == 0) "Sign In" else "Create Account",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }

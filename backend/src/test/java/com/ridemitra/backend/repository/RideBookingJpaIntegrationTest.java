@@ -89,6 +89,9 @@ class RideBookingJpaIntegrationTest {
     private RefundRepository refundRepository;
 
     @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
     private BookingService bookingService;
 
     @Autowired
@@ -116,6 +119,7 @@ class RideBookingJpaIntegrationTest {
         vehicleRepository.deleteAll();
         driverProfileRepository.deleteAll();
         passengerProfileRepository.deleteAll();
+        refreshTokenRepository.deleteAll();
         userRepository.deleteAll();
 
         User driverUser = userRepository.save(new User(

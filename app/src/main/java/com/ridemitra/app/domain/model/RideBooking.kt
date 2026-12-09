@@ -11,6 +11,7 @@ enum class BookingStatus(val label: String) {
 
 data class RideBooking(
     val bookingId: String,
+    val bookingReference: String = bookingId,
     val airport: Airport,
     val terminal: String,
     val pickupPillar: String,

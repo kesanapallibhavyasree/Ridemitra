@@ -1,6 +1,7 @@
 package com.ridemitra.app.ui.screens.driver.dashboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
@@ -27,12 +31,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ridemitra.app.data.remote.dto.DriverBookingSummaryResponse
 import com.ridemitra.app.data.remote.dto.DriverRideResponse
+import com.ridemitra.app.domain.model.FareEstimate
 import com.ridemitra.app.ui.components.BadgeVariant
 import com.ridemitra.app.ui.components.RideMitraButton
 import com.ridemitra.app.ui.components.RideMitraCard
@@ -62,6 +70,9 @@ import com.ridemitra.app.ui.theme.PrimaryNavy
 import com.ridemitra.app.ui.theme.RoyalBlue
 import com.ridemitra.app.ui.theme.SuccessGreen
 import com.ridemitra.app.ui.theme.TextSecondary
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * Scheduled-ride management screen connected to Spring Boot DriverRideController and DriverBookingController.
@@ -70,6 +81,7 @@ import com.ridemitra.app.ui.theme.TextSecondary
 fun DriverScheduledRidesScreen(
     rides: List<DriverRideResponse>,
     rideBookingsMap: Map<Long, List<DriverBookingSummaryResponse>>,
+    allBookings: List<DriverBookingSummaryResponse> = emptyList(),
     isEligibleForBookings: Boolean,
     isLoading: Boolean,
     isPublishing: Boolean,
@@ -97,6 +109,8 @@ fun DriverScheduledRidesScreen(
     var showPublishDialog by remember { mutableStateOf(false) }
     var cancelTargetRideId by remember { mutableStateOf<Long?>(null) }
     var cancelReason by remember { mutableStateOf("") }
+    var selectedSectionTab by remember { mutableStateOf(0) } // 0 = My Rides, 1 = Booking Management
+    var bookingStatusFilter by remember { mutableStateOf("ALL") }
 
     Column(
         modifier = modifier
@@ -104,14 +118,168 @@ fun DriverScheduledRidesScreen(
             .background(BackgroundLight)
     ) {
         RideMitraHeader(
-            title = "Scheduled Airport Rides",
-            subtitle = "${rides.size} ride(s) synced with backend",
+            title = "Rides & Booking Management",
+            subtitle = "${rides.size} ride(s) • ${allBookings.size} booking(s) synced",
             actions = {
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PrimaryNavy)
                 }
             }
         )
+
+        TabRow(selectedTabIndex = selectedSectionTab) {
+            Tab(
+                selected = selectedSectionTab == 0,
+                onClick = { selectedSectionTab = 0 },
+                text = { Text("My Rides (${rides.size})", fontWeight = FontWeight.SemiBold) }
+            )
+            Tab(
+                selected = selectedSectionTab == 1,
+                onClick = {
+                    selectedSectionTab = 1
+                    onRefresh()
+                },
+                text = { Text("Bookings (${allBookings.size})", fontWeight = FontWeight.SemiBold) }
+            )
+        }
+
+        if (selectedSectionTab == 1) {
+            val filters = listOf(
+                "ALL" to "All",
+                "CONFIRMED" to "Confirmed",
+                "PENDING_PAYMENT" to "Pending Payment",
+                "COMPLETED" to "Completed",
+                "CANCELLED" to "Cancelled"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filters.forEach { (key, label) ->
+                    FilterChip(
+                        selected = bookingStatusFilter == key,
+                        onClick = { bookingStatusFilter = key },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            val filteredBookings = remember(allBookings, bookingStatusFilter) {
+                when (bookingStatusFilter) {
+                    "ALL" -> allBookings
+                    "CANCELLED" -> allBookings.filter { it.status == "CANCELLED" || it.status == "EXPIRED" }
+                    else -> allBookings.filter { it.status == bookingStatusFilter }
+                }
+            }
+
+            if (isLoading && filteredBookings.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PrimaryNavy)
+                }
+            } else if (filteredBookings.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No passenger bookings in this category yet.",
+                        style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredBookings, key = { it.bookingId }) { bk ->
+                        val depFormatted = try {
+                            DateTimeFormatter.ofPattern("dd MMM, hh:mm a")
+                                .withZone(ZoneId.systemDefault())
+                                .format(Instant.parse(bk.departureTime))
+                        } catch (_: Exception) {
+                            bk.departureTime
+                        }
+                        val isConfirmed = bk.status == "CONFIRMED"
+                        val isPending = bk.status == "PENDING_PAYMENT"
+                        RideMitraCard(modifier = Modifier.fillMaxWidth(), elevation = 2.dp) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${bk.bookingReference} • Ride #${bk.rideId}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = RoyalBlue, fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = bk.passengerName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        if (isConfirmed && !bk.passengerPhone.isNullOrBlank()) {
+                                            Text(
+                                                text = "Contact: ${bk.passengerPhone}",
+                                                style = MaterialTheme.typography.bodySmall.copy(color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                            )
+                                        }
+                                    }
+                                    StatusBadge(
+                                        text = if (isPending) "AWAITING PAYMENT" else bk.status,
+                                        variant = when {
+                                            isConfirmed || bk.status == "COMPLETED" -> BadgeVariant.SUCCESS
+                                            isPending -> BadgeVariant.WARNING
+                                            else -> BadgeVariant.NEUTRAL
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = BorderLight)
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                if (bk.sourceAirportCode.isNotBlank()) {
+                                    Text(
+                                        text = "${bk.sourceAirportCode} (${bk.pickupTerminal}${bk.pickupPillar?.let { " • $it" } ?: ""}) → ${bk.destinationName}, ${bk.destinationLocality}",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = PrimaryNavy, fontWeight = FontWeight.Medium)
+                                    )
+                                    Text(
+                                        text = "Departure: $depFormatted",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                    )
+                                }
+                                Text(
+                                    text = "${bk.rideOptionType} • ${bk.requestedSeats} passenger(s) (${bk.seatsBooked} seat(s) reserved) • ${bk.luggageBagsBooked} bag(s)",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                )
+                                val driverRemaining = (bk.finalAmount - bk.paidAmount).coerceAtLeast(0.0)
+                                Text(
+                                    text = "Total: ${FareEstimate.formatCurrency(bk.finalAmount)} • Paid: ${FareEstimate.formatCurrency(bk.paidAmount)} • Remaining: ${FareEstimate.formatCurrency(driverRemaining)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = PrimaryNavy, fontWeight = FontWeight.SemiBold)
+                                )
+                                if (isPending) {
+                                    Text(
+                                        text = "Awaiting 10% advance payment (${FareEstimate.formatCurrency(bk.advanceAmount)}) — not yet a confirmed passenger.",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFB45309))
+                                    )
+                                }
+                                bk.cancellationReason?.let { reason ->
+                                    Text(
+                                        text = "Note: $reason",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = ErrorRed)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+            return
+        }
 
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             if (!isEligibleForBookings) {
@@ -302,30 +470,227 @@ fun DriverScheduledRidesScreen(
     }
 
     if (showPublishDialog) {
-        var airportCode by remember { mutableStateOf("DEL") }
-        var terminal by remember { mutableStateOf("Terminal 3") }
-        var pillar by remember { mutableStateOf("Pillar 14B") }
-        var destinationName by remember { mutableStateOf("DLF Cyber City") }
-        var locality by remember { mutableStateOf("Gurugram") }
+        val defaultAirport = remember { com.ridemitra.app.domain.model.indianAirportsList.first() }
+        val defaultDest = remember {
+            com.ridemitra.app.domain.model.getDestinationsForAirport(defaultAirport.code).firstOrNull()
+        }
+        val defaultDeparture = remember { java.time.LocalDateTime.now().plusMinutes(90) }
+        val dateFormatter = remember { java.time.format.DateTimeFormatter.ISO_LOCAL_DATE }
+        val timeFormatter = remember { java.time.format.DateTimeFormatter.ofPattern("HH:mm") }
+
+        var airportCode by remember { mutableStateOf(defaultAirport.code) }
+        var airportName by remember { mutableStateOf(defaultAirport.name) }
+        var terminal by remember { mutableStateOf(defaultAirport.defaultTerminal) }
+        var pillar by remember {
+            mutableStateOf(defaultAirport.pickupPillars.firstOrNull() ?: "Pillar 14B")
+        }
+        var destinationName by remember {
+            mutableStateOf(defaultDest?.name ?: "DLF Cyber City, Phase 2")
+        }
+        var locality by remember {
+            mutableStateOf(defaultDest?.locality ?: "Gurugram, Haryana")
+        }
+        var departureDateText by remember { mutableStateOf(defaultDeparture.toLocalDate().format(dateFormatter)) }
+        var departureTimeText by remember { mutableStateOf(defaultDeparture.toLocalTime().format(timeFormatter)) }
         var seatsText by remember { mutableStateOf(maxAllowedSeats.coerceIn(1, 3).toString()) }
         var luggageText by remember { mutableStateOf("2") }
         var fareText by remember { mutableStateOf("500") }
-        var departureMinsText by remember { mutableStateOf("90") }
+        var notesText by remember { mutableStateOf("") }
+        var publishValidationError by remember { mutableStateOf<String?>(null) }
+
+        val matchedAirport = com.ridemitra.app.domain.model.indianAirportsList.firstOrNull {
+            it.code.equals(airportCode.trim(), ignoreCase = true)
+        }
+        val airportSuggestions = com.ridemitra.app.domain.model.indianAirportsList.take(6)
+        val destinationSuggestions = com.ridemitra.app.domain.model.getDestinationsForAirport(
+            airportCode.trim().uppercase().ifBlank { "DEL" }
+        )
 
         AlertDialog(
             onDismissRequest = { showPublishDialog = false },
             title = { Text("Publish Airport Ride", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = airportCode, onValueChange = { airportCode = it }, label = { Text("Airport Code (e.g. DEL)") }, singleLine = true)
-                    OutlinedTextField(value = terminal, onValueChange = { terminal = it }, label = { Text("Pickup Terminal") }, singleLine = true)
-                    OutlinedTextField(value = pillar, onValueChange = { pillar = it }, label = { Text("Pickup Pillar") }, singleLine = true)
-                    OutlinedTextField(value = destinationName, onValueChange = { destinationName = it }, label = { Text("Destination") }, singleLine = true)
-                    OutlinedTextField(value = locality, onValueChange = { locality = it }, label = { Text("Locality") }, singleLine = true)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Quick Select Airport",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoyalBlue
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        airportSuggestions.forEach { ap ->
+                            val selected = airportCode.trim().equals(ap.code, ignoreCase = true)
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    airportCode = ap.code
+                                    airportName = ap.name
+                                    terminal = ap.defaultTerminal
+                                    pillar = ap.pickupPillars.firstOrNull() ?: ""
+                                    val firstDest = com.ridemitra.app.domain.model
+                                        .getDestinationsForAirport(ap.code)
+                                        .firstOrNull()
+                                    if (firstDest != null) {
+                                        destinationName = firstDest.name
+                                        locality = firstDest.locality
+                                    }
+                                    publishValidationError = null
+                                },
+                                label = { Text(ap.code) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = airportCode,
+                            onValueChange = { code ->
+                                airportCode = code
+                                val matched = com.ridemitra.app.domain.model.indianAirportsList.firstOrNull {
+                                    it.code.equals(code.trim(), ignoreCase = true)
+                                }
+                                if (matched != null) {
+                                    airportName = matched.name
+                                }
+                                publishValidationError = null
+                            },
+                            label = { Text("Code (DEL)") },
+                            modifier = Modifier.weight(0.35f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = airportName,
+                            onValueChange = { airportName = it; publishValidationError = null },
+                            label = { Text("Airport Name") },
+                            modifier = Modifier.weight(0.65f),
+                            singleLine = true
+                        )
+                    }
+                    OutlinedTextField(
+                        value = terminal,
+                        onValueChange = { terminal = it; publishValidationError = null },
+                        label = { Text("Pickup Terminal") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pillar,
+                        onValueChange = { pillar = it },
+                        label = { Text("Pickup Pillar / Bay") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    if (matchedAirport != null && matchedAirport.pickupPillars.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            matchedAirport.pickupPillars.forEach { p ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = pillar == p,
+                                    onClick = { pillar = p },
+                                    label = { Text(p, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                    if (destinationSuggestions.isNotEmpty()) {
+                        Text(
+                            text = "Popular Drop Points",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoyalBlue
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            destinationSuggestions.forEach { dest ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = destinationName == dest.name,
+                                    onClick = {
+                                        destinationName = dest.name
+                                        locality = dest.locality
+                                        publishValidationError = null
+                                    },
+                                    label = { Text(dest.name, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = destinationName,
+                        onValueChange = { destinationName = it; publishValidationError = null },
+                        label = { Text("Destination") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = locality,
+                        onValueChange = { locality = it; publishValidationError = null },
+                        label = { Text("Locality / City Area") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Text(
+                        text = "Departure Date & Time (min 20m from now)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoyalBlue
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(30L to "+30m", 90L to "+90m", 180L to "+3h", 1440L to "+24h").forEach { (mins, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val target = java.time.LocalDateTime.now().plusMinutes(mins)
+                                    departureDateText = target.toLocalDate().format(dateFormatter)
+                                    departureTimeText = target.toLocalTime().format(timeFormatter)
+                                    publishValidationError = null
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = departureDateText,
+                            onValueChange = { departureDateText = it; publishValidationError = null },
+                            label = { Text("Date (yyyy-MM-dd)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = departureTimeText,
+                            onValueChange = { departureTimeText = it; publishValidationError = null },
+                            label = { Text("Time (HH:mm)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = seatsText,
-                            onValueChange = { seatsText = it },
+                            onValueChange = { seatsText = it; publishValidationError = null },
                             label = { Text("Seats (1-$maxAllowedSeats)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
@@ -333,29 +698,40 @@ fun DriverScheduledRidesScreen(
                         )
                         OutlinedTextField(
                             value = luggageText,
-                            onValueChange = { luggageText = it },
-                            label = { Text("Bags") },
+                            onValueChange = { luggageText = it; publishValidationError = null },
+                            label = { Text("Luggage (0-6)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = fareText,
-                            onValueChange = { fareText = it },
-                            label = { Text("Fare/Seat (₹)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = departureMinsText,
-                            onValueChange = { departureMinsText = it },
-                            label = { Text("In (mins)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
+                    OutlinedTextField(
+                        value = fareText,
+                        onValueChange = { fareText = it; publishValidationError = null },
+                        label = { Text("Fare per Seat (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = notesText,
+                        onValueChange = { notesText = it },
+                        label = { Text("Ride Notes / Category Note (optional)") },
+                        placeholder = { Text("Supports Shared Airport Pool & Dedicated Solo Ride") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Text(
+                        text = "Ride Category: Eligible for both Shared Airport Pool and Dedicated Solo Ride bookings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoyalBlue
+                    )
+                    publishValidationError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ErrorRed,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -364,20 +740,62 @@ fun DriverScheduledRidesScreen(
                 Button(
                     enabled = !isPublishing,
                     onClick = {
-                        onPublishRide(
-                            airportCode,
-                            "$airportCode Airport",
-                            terminal,
-                            pillar,
-                            destinationName,
-                            locality,
-                            departureMinsText.toLongOrNull() ?: 60L,
-                            (seatsText.toIntOrNull() ?: 1).coerceIn(1, maxAllowedSeats.coerceAtLeast(1)),
-                            (luggageText.toIntOrNull() ?: 2).coerceIn(0, 6),
-                            fareText.toDoubleOrNull() ?: 500.0,
+                        val trimmedCode = airportCode.trim().uppercase()
+                        val trimmedAirportName = airportName.trim().ifBlank { "$trimmedCode Airport" }
+                        val trimmedTerminal = terminal.trim()
+                        val trimmedDest = destinationName.trim()
+                        val trimmedLocality = locality.trim()
+                        val seatsVal = seatsText.trim().toIntOrNull()
+                        val luggageVal = luggageText.trim().toIntOrNull()
+                        val fareVal = fareText.trim().toDoubleOrNull()
+
+                        val parsedDateTime = try {
+                            val d = java.time.LocalDate.parse(departureDateText.trim(), dateFormatter)
+                            val t = java.time.LocalTime.parse(departureTimeText.trim(), timeFormatter)
+                            java.time.LocalDateTime.of(d, t)
+                        } catch (_: Exception) {
                             null
-                        )
-                        showPublishDialog = false
+                        }
+                        val minsFromNow = parsedDateTime?.let {
+                            java.time.Duration.between(java.time.LocalDateTime.now(), it).toMinutes()
+                        }
+
+                        when {
+                            !trimmedCode.matches(Regex("^[A-Z0-9]{3,10}$")) ->
+                                publishValidationError = "Airport code must be 3-10 alphanumeric characters (e.g. DEL)."
+                            trimmedTerminal.length < 2 ->
+                                publishValidationError = "Pickup terminal must be at least 2 characters."
+                            trimmedDest.length < 2 ->
+                                publishValidationError = "Destination must be at least 2 characters."
+                            trimmedLocality.length < 2 ->
+                                publishValidationError = "Locality must be at least 2 characters."
+                            minsFromNow == null ->
+                                publishValidationError = "Enter Departure Date as yyyy-MM-dd and Time as HH:mm."
+                            minsFromNow < 20L ->
+                                publishValidationError = "Departure date & time must be at least 20 minutes from now."
+                            seatsVal == null || seatsVal !in 1..maxAllowedSeats.coerceAtLeast(1) ->
+                                publishValidationError = "Available seats must be between 1 and $maxAllowedSeats."
+                            luggageVal == null || luggageVal !in 0..6 ->
+                                publishValidationError = "Luggage capacity must be between 0 and 6 bags."
+                            fareVal == null || fareVal < 1.0 ->
+                                publishValidationError = "Fare per seat must be at least ₹1."
+                            else -> {
+                                onPublishRide(
+                                    trimmedCode,
+                                    trimmedAirportName,
+                                    trimmedTerminal,
+                                    pillar.trim().takeIf { it.isNotBlank() },
+                                    trimmedDest,
+                                    trimmedLocality,
+                                    minsFromNow,
+                                    seatsVal,
+                                    luggageVal,
+                                    fareVal,
+                                    notesText.trim().takeIf { it.isNotBlank() }
+                                )
+                                showPublishDialog = false
+                            }
+                        }
                     }
                 ) {
                     Text("Publish")

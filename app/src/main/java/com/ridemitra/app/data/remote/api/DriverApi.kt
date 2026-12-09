@@ -86,6 +86,13 @@ interface DriverApi {
         @Body request: CancelRideRequest
     ): DriverRideResponse
 
+    @GET("api/driver/bookings")
+    suspend fun getAllBookings(
+        @Query("status") status: String? = null,
+        @Query("page") page: Int = 0,
+        @Query("size") size: Int = 50
+    ): PagedResponse<DriverBookingSummaryResponse>
+
     @GET("api/driver/rides/{rideId}/bookings")
     suspend fun getRideBookings(
         @Path("rideId") rideId: Long,

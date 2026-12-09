@@ -18,7 +18,9 @@ import com.ridemitra.app.data.remote.dto.RideMatchItemResponse
 import com.ridemitra.app.data.remote.dto.VerifyPaymentRequest
 import com.ridemitra.app.data.remote.safeApiCall
 import com.ridemitra.app.domain.model.BookingStatus
+import com.ridemitra.app.domain.model.FareEstimate
 import com.ridemitra.app.domain.model.RideOptionType
+import com.ridemitra.app.domain.pricing.AirportPricingEngine
 import com.ridemitra.app.ui.viewmodel.PassengerViewModel
 import com.ridemitra.app.ui.viewmodel.toDomainRideBooking
 import kotlinx.coroutines.test.runTest
@@ -303,5 +305,87 @@ class ApiIntegrationUnitTest {
 
         val netErr = ApiErrorParser.parseException(IOException("Connection refused"))
         assertTrue(netErr.message.contains("Unable to connect"))
+    }
+
+    @Test
+    fun sharedFareSplittingAndSoloPricingReconcileAccurately() {
+        val split2 = AirportPricingEngine.calculateSharedSplit(845.0, 2)
+        assertEquals(422.50, split2.perPassengerFare, 0.001)
+        assertEquals(42.25, split2.advancePerPassenger, 0.001)
+        assertEquals(380.25, split2.remainingPerPassenger, 0.001)
+        assertEquals(845.00, split2.reconciledSum, 0.001)
+        assertEquals("₹422.50", FareEstimate.formatCurrency(split2.perPassengerFare))
+
+        val split3 = AirportPricingEngine.calculateSharedSplit(845.0, 3)
+        assertEquals(281.67, split3.perPassengerFare, 0.001)
+        assertEquals(28.17, split3.advancePerPassenger, 0.001)
+        assertEquals(253.50, split3.remainingPerPassenger, 0.001)
+        assertEquals(845.00, split3.reconciledSum, 0.001)
+        assertEquals("₹281.67", FareEstimate.formatCurrency(split3.perPassengerFare))
+
+        val solo = AirportPricingEngine.calculateFare(
+            distanceKm = 20.0,
+            durationMinutes = 30,
+            rideType = RideOptionType.SOLO_RIDE,
+            airportTollFee = 120.0
+        )
+        // 100 + 330 + 60 + 120 = 610.0; 10% SOLO10 = 61.0; final = 549.0; 10% adv = 54.90; 90% rem = 494.10
+        assertEquals(610.0, solo.originalFare, 0.001)
+        assertEquals(61.0, solo.discountAmount, 0.001)
+        assertEquals(549.0, solo.finalEstimatedFare, 0.001)
+        assertEquals(54.90, solo.advanceDepositRequired, 0.001)
+        assertEquals(494.10, solo.remainingBalancePayable, 0.001)
+    }
+
+    @Test
+    fun driverBookingsEndpointDeserializesPendingAndConfirmedBookings() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "content": [
+                    {
+                      "bookingId": 901,
+                      "bookingReference": "BK-RM-901",
+                      "rideId": 500,
+                      "sourceAirportCode": "DEL",
+                      "pickupTerminal": "Terminal 3",
+                      "pickupPillar": "Pillar 14B",
+                      "destinationName": "Cyber City",
+                      "destinationLocality": "Gurugram",
+                      "departureTime": "2026-12-04T14:00:00Z",
+                      "passengerName": "Sneha",
+                      "passengerPhone": "+919876543210",
+                      "rideOptionType": "SHARED_POOL",
+                      "requestedSeats": 1,
+                      "seatsBooked": 1,
+                      "luggageBagsBooked": 1,
+                      "finalAmount": 500.00,
+                      "advanceAmount": 50.00,
+                      "paidAmount": 50.00,
+                      "remainingAmount": 450.00,
+                      "status": "CONFIRMED"
+                    }
+                  ],
+                  "page": 0,
+                  "size": 50,
+                  "totalElements": 1,
+                  "totalPages": 1,
+                  "first": true,
+                  "last": true
+                }
+                """.trimIndent()
+            )
+        )
+
+        val driverApi = retrofit.create(DriverApi::class.java)
+        val page = driverApi.getAllBookings()
+        assertEquals(1, page.content.size)
+        val bk = page.content.first()
+        assertEquals("BK-RM-901", bk.bookingReference)
+        assertEquals("CONFIRMED", bk.status)
+        assertEquals("DEL", bk.sourceAirportCode)
+        assertEquals("+919876543210", bk.passengerPhone)
+        assertEquals(450.00, bk.remainingAmount, 0.01)
     }
 }

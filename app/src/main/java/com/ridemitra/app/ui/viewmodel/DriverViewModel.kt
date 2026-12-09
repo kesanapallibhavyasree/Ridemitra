@@ -43,6 +43,7 @@ data class DriverUiState(
     val license: DriverLicenseResponse? = null,
     val vehicle: VehicleResponse? = null,
     val rides: List<DriverRideResponse> = emptyList(),
+    val allBookings: List<DriverBookingSummaryResponse> = emptyList(),
     val selectedRideBookings: Map<Long, List<DriverBookingSummaryResponse>> = emptyMap(),
     val isPublishingRide: Boolean = false,
     val errorMessage: String? = null,
@@ -156,6 +157,7 @@ class DriverViewModel(
             val licenseRes = safeApiCall { driverApi.getLicense() }
             val vehicleRes = safeApiCall { driverApi.getVehicle() }
             val ridesRes = safeApiCall { driverApi.getRides(page = 0, size = 30) }
+            val bookingsRes = safeApiCall { driverApi.getAllBookings(page = 0, size = 50) }
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
@@ -164,8 +166,18 @@ class DriverViewModel(
                 license = (licenseRes as? ApiResult.Success)?.data ?: _uiState.value.license,
                 vehicle = (vehicleRes as? ApiResult.Success)?.data ?: _uiState.value.vehicle,
                 rides = (ridesRes as? ApiResult.Success)?.data?.content ?: _uiState.value.rides,
+                allBookings = (bookingsRes as? ApiResult.Success)?.data?.content ?: _uiState.value.allBookings,
                 errorMessage = (profileRes as? ApiResult.Error)?.message
             )
+        }
+    }
+
+    fun refreshBookings() {
+        viewModelScope.launch {
+            when (val res = safeApiCall { driverApi.getAllBookings(page = 0, size = 50) }) {
+                is ApiResult.Success -> _uiState.value = _uiState.value.copy(allBookings = res.data.content)
+                is ApiResult.Error -> _uiState.value = _uiState.value.copy(errorMessage = res.message)
+            }
         }
     }
 

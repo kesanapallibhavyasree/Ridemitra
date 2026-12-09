@@ -43,6 +43,10 @@ import androidx.compose.ui.unit.sp
 import com.ridemitra.app.data.remote.dto.RideMatchItemResponse
 import com.ridemitra.app.data.remote.dto.RideMatchResponse
 import com.ridemitra.app.domain.model.Airport
+import com.ridemitra.app.domain.pricing.AirportPricingEngine
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.ridemitra.app.domain.model.CoPassenger
 import com.ridemitra.app.domain.model.Destination
 import com.ridemitra.app.domain.model.DriverVehicleInfo
@@ -89,6 +93,7 @@ fun MatchingResultsScreen(
     selectedMatchItem: RideMatchItemResponse? = null,
     onSelectMatchItem: (RideMatchItemResponse) -> Unit = {},
     matchErrorMessage: String? = null,
+    onRetryMatching: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -134,16 +139,32 @@ fun MatchingResultsScreen(
                 }
 
                 if (allBackendItems.isEmpty()) {
+                    val split2 = AirportPricingEngine.calculateFare(
+                        distanceKm = destination.distanceKm,
+                        durationMinutes = destination.estimatedDurationMinutes,
+                        rideType = RideOptionType.SHARED_POOL,
+                        passengerCount = 1,
+                        airportTollFee = airport.baseTollFee,
+                        sharingPassengers = 2
+                    )
+                    val split3 = AirportPricingEngine.calculateFare(
+                        distanceKm = destination.distanceKm,
+                        durationMinutes = destination.estimatedDurationMinutes,
+                        rideType = RideOptionType.SHARED_POOL,
+                        passengerCount = 1,
+                        airportTollFee = airport.baseTollFee,
+                        sharingPassengers = 3
+                    )
+
                     RideMitraCard(
                         modifier = Modifier.fillMaxWidth(),
                         elevation = 2.dp
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                         ) {
                             Text(
-                                text = "No Scheduled Rides Available",
+                                text = "No Exact Matching Ride Available",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = PrimaryNavy
@@ -152,10 +173,146 @@ fun MatchingResultsScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = backendMatches?.summaryMessage
-                                    ?: "No driver rides matched ${airport.code} → ${destination.name} for your timing and luggage preferences.",
+                                    ?: "No eligible scheduled rides matched ${airport.code} → ${destination.name} for your timing and luggage preferences.",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
                             )
+
                             Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = BorderLight)
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (rideType == RideOptionType.SOLO_RIDE) {
+                                val soloEst = AirportPricingEngine.calculateFare(
+                                    distanceKm = destination.distanceKm,
+                                    durationMinutes = destination.estimatedDurationMinutes,
+                                    rideType = RideOptionType.SOLO_RIDE,
+                                    passengerCount = 1,
+                                    airportTollFee = airport.baseTollFee
+                                )
+                                Text(
+                                    text = "Estimated Dedicated Solo Ride Price",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TealAccent
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Original Route Estimate: ${FareEstimate.formatCurrency(soloEst.originalFare)} • SOLO10 (-10%): -${FareEstimate.formatCurrency(soloEst.discountAmount)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFF0FDF4))
+                                        .border(1.dp, Color(0xFFBBF7D0), RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Estimated Solo Fare (SOLO10)",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        Text(
+                                            text = "10% advance: ${FareEstimate.formatCurrency(soloEst.advanceDepositRequired)} • 90% drop: ${FareEstimate.formatCurrency(soloEst.remainingBalancePayable)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    Text(
+                                        text = FareEstimate.formatCurrency(soloEst.finalEstimatedFare),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = TealAccent)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Explore Estimated Shared Ride Prices",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = RoyalBlue
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Route Total Estimate: ${FareEstimate.formatCurrency(split2.totalSharedTripFare)} (${destination.distanceKm} km)",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = PrimaryNavy,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFF8FAFC))
+                                        .border(1.dp, BorderLight, RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "2 Passengers Sharing",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        Text(
+                                            text = "10% advance: ${FareEstimate.formatCurrency(split2.advanceDepositRequired)} • 90% drop: ${FareEstimate.formatCurrency(split2.remainingBalancePayable)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${FareEstimate.formatCurrency(split2.finalEstimatedFare)}/person",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = RoyalBlue)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFF8FAFC))
+                                        .border(1.dp, BorderLight, RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "3 Passengers Sharing",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        Text(
+                                            text = "10% advance: ${FareEstimate.formatCurrency(split3.advanceDepositRequired)} • 90% drop: ${FareEstimate.formatCurrency(split3.remainingBalancePayable)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${FareEstimate.formatCurrency(split3.finalEstimatedFare)}/person",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = TealAccent)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Note: Approximate estimated prices only — not confirmed booking prices. Booking and payment require an eligible driver's scheduled ride.",
+                                style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFB45309))
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+                            RideMitraButton(
+                                text = "Retry Matching",
+                                onClick = onRetryMatching,
+                                gradient = PrimaryGradient
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
                             if (rideType == RideOptionType.SHARED_POOL) {
                                 RideMitraOutlinedButton(
                                     text = "Try Solo Ride (10% SOLO10 Discount)",
@@ -165,10 +322,11 @@ fun MatchingResultsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                             }
-                            RideMitraButton(
+                            RideMitraOutlinedButton(
                                 text = "Adjust Preferences",
                                 onClick = onBackClick,
-                                gradient = PrimaryGradient
+                                borderColor = RoyalBlue,
+                                textColor = RoyalBlue
                             )
                         }
                     }
@@ -184,6 +342,13 @@ fun MatchingResultsScreen(
                     allBackendItems.forEach { item ->
                         val ride = item.ride
                         val isSelected = selectedMatchItem?.ride?.rideId == ride.rideId
+                        val formattedDep = try {
+                            DateTimeFormatter.ofPattern("dd MMM, hh:mm a")
+                                .withZone(ZoneId.systemDefault())
+                                .format(Instant.parse(ride.departureTime))
+                        } catch (_: Exception) {
+                            ride.departureTime
+                        }
                         RideMitraCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -200,14 +365,18 @@ fun MatchingResultsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${ride.sourceAirportCode} (${ride.pickupTerminal}) → ${ride.destinationName}",
+                                            text = "${ride.sourceAirportCode} (${ride.pickupTerminal}${ride.pickupPillar?.let { " • $it" } ?: ""}) → ${ride.destinationName}",
                                             style = MaterialTheme.typography.titleSmall.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 color = PrimaryNavy
                                             )
                                         )
                                         Text(
-                                            text = "${ride.driverName} • ${ride.vehicleManufacturer} ${ride.vehicleModel} (${ride.vehicleCategory})",
+                                            text = "${ride.destinationLocality} • Departs $formattedDep",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = RoyalBlue, fontWeight = FontWeight.Medium)
+                                        )
+                                        Text(
+                                            text = "${ride.driverName} (${ride.driverAverageRating ?: 4.8}★) • ${ride.vehicleManufacturer} ${ride.vehicleModel} • ${ride.vehicleRegistrationNumber}",
                                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
                                         )
                                     }
@@ -224,11 +393,11 @@ fun MatchingResultsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "${ride.availableSeats} seats • ${ride.availableLuggageBags} bags",
+                                        text = "${ride.availableSeats}/${ride.totalOfferedSeats} seats free • ${ride.availableLuggageBags} bags",
                                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
                                     )
                                     Text(
-                                        text = "₹${ride.farePerPassenger.toInt()}/seat",
+                                        text = "${FareEstimate.formatCurrency(ride.farePerPassenger)}/person",
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             color = RoyalBlue
@@ -242,21 +411,19 @@ fun MatchingResultsScreen(
                                         style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                RideMitraButton(
+                                    text = "View Ride & Book",
+                                    onClick = {
+                                        onSelectMatchItem(item)
+                                        onProceedToVehicleDetails()
+                                    },
+                                    gradient = PrimaryGradient,
+                                    trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
+                                )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    RideMitraButton(
-                        text = "Continue with Selected Ride",
-                        onClick = {
-                            if (selectedMatchItem == null) {
-                                onSelectMatchItem(allBackendItems.first())
-                            }
-                            onProceedToVehicleDetails()
-                        },
-                        gradient = PrimaryGradient,
-                        trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
-                    )
                 }
                 return@Column
             }

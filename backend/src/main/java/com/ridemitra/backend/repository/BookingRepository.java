@@ -97,6 +97,28 @@ public interface BookingRepository extends BaseRepository<Booking, Long> {
                     SELECT b FROM Booking b
                     JOIN FETCH b.ride r
                     JOIN FETCH r.driverProfile d
+                    JOIN FETCH b.passengerProfile p
+                    JOIN FETCH p.user pu
+                    WHERE d.id = :driverProfileId
+                      AND (:status IS NULL OR b.status = :status)
+                    """,
+            countQuery = """
+                    SELECT COUNT(b) FROM Booking b
+                    WHERE b.ride.driverProfile.id = :driverProfileId
+                      AND (:status IS NULL OR b.status = :status)
+                    """
+    )
+    Page<Booking> findAllDriverBookingsFiltered(
+            @Param("driverProfileId") Long driverProfileId,
+            @Param("status") BookingStatus status,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+                    SELECT b FROM Booking b
+                    JOIN FETCH b.ride r
+                    JOIN FETCH r.driverProfile d
                     JOIN FETCH d.user du
                     JOIN FETCH r.vehicle v
                     JOIN FETCH b.passengerProfile p

@@ -213,6 +213,24 @@ public class BookingService {
     }
 
     @Transactional(readOnly = true)
+    public PagedResponse<DriverBookingSummaryResponse> listAllDriverBookings(
+            String authenticatedEmail,
+            BookingStatus status,
+            int page,
+            int size
+    ) {
+        DriverIdentityResolver.DriverAccountContext driver =
+                driverIdentityResolver.resolveAuthenticatedDriver(authenticatedEmail);
+        Pageable pageable = buildPageable(page, size);
+        Page<Booking> bookings = bookingRepository.findAllDriverBookingsFiltered(
+                driver.profile().getId(),
+                status,
+                pageable
+        );
+        return PagedResponse.from(bookings, DriverBookingSummaryResponse::from);
+    }
+
+    @Transactional(readOnly = true)
     public PagedResponse<BookingResponse> listAllBookingsAdmin(
             String authenticatedEmail,
             BookingStatus status,

@@ -223,7 +223,24 @@ public class Booking extends BaseEntity {
         if (capturedAmount == null || capturedAmount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new InvalidRequestException("Captured payment amount must be positive.");
         }
-        this.paidAmount = this.paidAmount.add(capturedAmount);
+        BigDecimal updatedPaid = this.paidAmount.add(capturedAmount);
+        if (updatedPaid.compareTo(this.finalAmount) > 0) {
+            throw new InvalidRequestException("Captured payment total cannot exceed the final booking fare.");
+        }
+        this.paidAmount = updatedPaid;
+        this.remainingAmount = this.finalAmount.subtract(this.paidAmount).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * Returns authoritative remaining balance:
+     * - Once any payment is captured (paidAmount > 0): finalAmount - paidAmount (never negative).
+     * - Prior to capture (paidAmount == 0): scheduled post-advance balance quote (finalAmount - advanceAmount).
+     */
+    public BigDecimal getEffectiveRemainingAmount() {
+        if (paidAmount != null && paidAmount.compareTo(BigDecimal.ZERO) > 0) {
+            return finalAmount.subtract(paidAmount).max(BigDecimal.ZERO);
+        }
+        return remainingAmount;
     }
 
     public void cancel(String reason, Long actorUserId, Instant cancelledAt) {
