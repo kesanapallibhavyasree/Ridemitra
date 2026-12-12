@@ -66,9 +66,9 @@ data class RideMatchRequest(
     val destinationLatitude: Double? = null,
     val destinationLongitude: Double? = null,
     val preferredDepartureTime: String,
-    val maxEarlyMinutes: Int? = 30,
-    val maxWaitingMinutes: Int? = 45,
-    val maxStraightLineDistanceKm: Double? = 10.0,
+    val maxEarlyMinutes: Int? = 20,
+    val maxWaitingMinutes: Int? = 60,
+    val maxStraightLineDistanceKm: Double? = 15.0,
     val requestedSeats: Int,
     val requiredLuggageBags: Int,
     val rideOptionType: String? = "SHARED_POOL",
@@ -85,7 +85,10 @@ data class RideMatchScoreBreakdown(
     val pickupScore: Double = 0.0,
     val fareScore: Double = 0.0,
     val capacityScore: Double = 0.0,
-    val preferenceAndRatingScore: Double = 0.0
+    val preferenceAndRatingScore: Double = 0.0,
+    val seatScore: Double = 0.0,
+    val luggageScore: Double = 0.0,
+    val driverRatingScore: Double = 0.0
 )
 
 data class RideMatchItemResponse(
@@ -93,6 +96,7 @@ data class RideMatchItemResponse(
     val rideVersion: Long = 0L,
     val matchScore: Double = 0.0,
     val matchQuality: String = "GOOD",
+    val qualityLabel: String? = null,
     val destinationDistanceKm: Double? = null,
     val pickupDistanceKm: Double? = null,
     val departureDeltaMinutes: Long = 0L,
@@ -105,7 +109,8 @@ data class RideMatchResponse(
     val alternativeCount: Int = 0,
     val matches: List<RideMatchItemResponse> = emptyList(),
     val alternatives: List<RideMatchItemResponse> = emptyList(),
-    val summaryMessage: String? = null
+    val summaryMessage: String? = null,
+    val noMatchReasons: List<String> = emptyList()
 )
 
 data class CreateBookingRequest(
@@ -173,7 +178,8 @@ data class VerifyPaymentRequest(
 data class PaymentResponse(
     val paymentId: Long,
     val transactionReference: String,
-    val bookingId: Long,
+    val bookingId: Long? = null,
+    val rideRequestId: Long? = null,
     val bookingReference: String,
     val paymentType: String,
     val gatewayProvider: String,
@@ -190,7 +196,8 @@ data class PaymentResponse(
 data class RefundResponse(
     val refundId: Long,
     val refundReference: String,
-    val bookingId: Long,
+    val bookingId: Long? = null,
+    val rideRequestId: Long? = null,
     val bookingReference: String,
     val paymentId: Long? = null,
     val refundAmount: Double,
@@ -206,6 +213,84 @@ data class RefundResponse(
 
 data class BookingCancellationResponse(
     val booking: BookingResponse,
+    val refund: RefundResponse,
+    val message: String
+)
+
+data class CreateRideRequestPayload(
+    val sourceAirportCode: String,
+    val sourceAirportName: String? = null,
+    val pickupTerminal: String,
+    val pickupPillar: String? = null,
+    val destinationName: String,
+    val destinationLocality: String,
+    val destinationLatitude: Double? = null,
+    val destinationLongitude: Double? = null,
+    val estimatedDistanceKm: Double? = null,
+    val estimatedDurationMinutes: Int? = null,
+    val departureTime: String,
+    val rideOptionType: String,
+    val requestedSeats: Int,
+    val sharingPassengerCount: Int? = null,
+    val requiredLuggageBags: Int,
+    val idempotencyKey: String,
+    val notes: String? = null
+)
+
+data class InitiateRideRequestPaymentPayload(
+    val idempotencyKey: String
+)
+
+data class RideRequestResponse(
+    val rideRequestId: Long,
+    val requestReference: String,
+    val passengerProfileId: Long,
+    val passengerName: String,
+    val sourceAirportCode: String,
+    val sourceAirportName: String? = null,
+    val pickupTerminal: String,
+    val pickupPillar: String? = null,
+    val destinationName: String,
+    val destinationLocality: String,
+    val estimatedDistanceKm: Double? = null,
+    val estimatedDurationMinutes: Int? = null,
+    val departureTime: String,
+    val rideOptionType: String,
+    val requestedSeats: Int,
+    val sharingPassengerCount: Int = 1,
+    val requiredLuggageBags: Int,
+    val unitFare: Double,
+    val originalAmount: Double,
+    val discountCode: String? = null,
+    val discountPercent: Double = 0.0,
+    val discountAmount: Double = 0.0,
+    val finalAmount: Double,
+    val advanceAmount: Double,
+    val remainingAmount: Double,
+    val paidAmount: Double = 0.0,
+    val advancePaid: Boolean = false,
+    val status: String,
+    val paymentExpiresAt: String,
+    val allocationExpiresAt: String? = null,
+    val advancePaidAt: String? = null,
+    val assignedDriverName: String? = null,
+    val assignedDriverRating: Double? = null,
+    val assignedDriverPhone: String? = null,
+    val assignedVehicleModel: String? = null,
+    val assignedVehicleRegistration: String? = null,
+    val assignedVehicleCategory: String? = null,
+    val assignedRideId: Long? = null,
+    val convertedBookingId: Long? = null,
+    val convertedBookingReference: String? = null,
+    val assignedAt: String? = null,
+    val cancelledAt: String? = null,
+    val cancellationReason: String? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null
+)
+
+data class RideRequestCancellationResponse(
+    val rideRequest: RideRequestResponse,
     val refund: RefundResponse,
     val message: String
 )

@@ -15,7 +15,9 @@ data class RidePreferences(
     val rideType: RideOptionType = RideOptionType.SHARED_POOL,
     val passengerCount: Int = 1,
     val luggage: LuggageOption = LuggageOption.ONE_TROLLEY,
-    val departureTiming: String = "Ready Now",
-    val maxWaitingMinutes: Int = 10,
-    val maxDetourMinutes: Int = 15
+    val departureTiming: String = "Ready Now (At Terminal Curb)",
+    val maxWaitingMinutes: Int = 60,
+    val maxDetourMinutes: Int = 15,
+    val customDepartureDate: String? = null,
+    val customDepartureTime: String? = null
 )

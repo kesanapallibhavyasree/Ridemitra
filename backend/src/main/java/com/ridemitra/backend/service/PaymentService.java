@@ -7,12 +7,15 @@ import com.ridemitra.backend.dto.PaymentWebhookRequest;
 import com.ridemitra.backend.dto.VerifyPaymentRequest;
 import com.ridemitra.backend.entity.Booking;
 import com.ridemitra.backend.entity.Payment;
+import com.ridemitra.backend.entity.PassengerProfile;
 import com.ridemitra.backend.entity.Refund;
 import com.ridemitra.backend.entity.Ride;
+import com.ridemitra.backend.entity.RideRequest;
 import com.ridemitra.backend.entity.enums.BookingStatus;
 import com.ridemitra.backend.entity.enums.PaymentStatus;
 import com.ridemitra.backend.entity.enums.PaymentType;
 import com.ridemitra.backend.entity.enums.RefundStatus;
+import com.ridemitra.backend.entity.enums.RideRequestStatus;
 import com.ridemitra.backend.entity.enums.RideStatus;
 import com.ridemitra.backend.exception.InvalidRequestException;
 import com.ridemitra.backend.exception.ResourceNotFoundException;
@@ -20,6 +23,9 @@ import com.ridemitra.backend.repository.BookingRepository;
 import com.ridemitra.backend.repository.PaymentRepository;
 import com.ridemitra.backend.repository.RefundRepository;
 import com.ridemitra.backend.repository.RideRepository;
+import com.ridemitra.backend.repository.RideRequestRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -52,6 +58,8 @@ public class PaymentService {
     private final RideRepository rideRepository;
     private final PaymentGatewayClient paymentGatewayClient;
     private final AdminIdentityResolver adminIdentityResolver;
+    private volatile RideRequestRepository rideRequestRepository;
+    private volatile RideRequestService rideRequestService;
 
     public PaymentService(
             BookingService bookingService,
@@ -71,6 +79,31 @@ public class PaymentService {
         this.adminIdentityResolver = adminIdentityResolver;
     }
 
+    @Autowired
+    public PaymentService(
+            BookingService bookingService,
+            BookingRepository bookingRepository,
+            PaymentRepository paymentRepository,
+            RefundRepository refundRepository,
+            RideRepository rideRepository,
+            PaymentGatewayClient paymentGatewayClient,
+            AdminIdentityResolver adminIdentityResolver,
+            ObjectProvider<RideRequestRepository> rideRequestRepositoryProvider,
+            ObjectProvider<RideRequestService> rideRequestServiceProvider
+    ) {
+        this(
+                bookingService,
+                bookingRepository,
+                paymentRepository,
+                refundRepository,
+                rideRepository,
+                paymentGatewayClient,
+                adminIdentityResolver
+        );
+        this.rideRequestRepository = rideRequestRepositoryProvider != null ? rideRequestRepositoryProvider.getIfAvailable() : null;
+        this.rideRequestService = rideRequestServiceProvider != null ? rideRequestServiceProvider.getIfAvailable() : null;
+    }
+
     public PaymentResponse initiatePayment(String authenticatedEmail, InitiatePaymentRequest request) {
         BookingService.PassengerContext passenger = bookingService.resolveActivePassenger(authenticatedEmail);
         String idempotencyKey = request.idempotencyKey().trim();
@@ -78,7 +111,10 @@ public class PaymentService {
         Optional<Payment> existingByKey = paymentRepository.findByIdempotencyKey(idempotencyKey);
         if (existingByKey.isPresent()) {
             Payment existing = existingByKey.get();
-            if (!existing.getBooking().getPassengerProfile().getId().equals(passenger.profile().getId())) {
+            PassengerProfile keyOwner = existing.getBooking() != null
+                    ? existing.getBooking().getPassengerProfile()
+                    : (existing.getRideRequest() != null ? existing.getRideRequest().getPassengerProfile() : null);
+            if (keyOwner == null || !keyOwner.getId().equals(passenger.profile().getId())) {
                 throw new AccessDeniedException("Payment idempotency key belongs to another passenger.");
             }
             return PaymentResponse.from(existing);
@@ -134,6 +170,76 @@ public class PaymentService {
         return PaymentResponse.from(saved != null ? saved : payment, booking);
     }
 
+    public PaymentResponse initiateRideRequestAdvancePayment(
+            String authenticatedEmail,
+            Long rideRequestId,
+            String idempotencyKeyInput
+    ) {
+        if (rideRequestRepository == null || rideRequestService == null) {
+            throw new IllegalStateException("RideRequestRepository is not initialized.");
+        }
+        BookingService.PassengerContext passenger = bookingService.resolveActivePassenger(authenticatedEmail);
+        String idempotencyKey = idempotencyKeyInput.trim();
+
+        Optional<Payment> existingByKey = paymentRepository.findByIdempotencyKey(idempotencyKey);
+        if (existingByKey.isPresent()) {
+            Payment existing = existingByKey.get();
+            PassengerProfile keyOwner = existing.getRideRequest() != null
+                    ? existing.getRideRequest().getPassengerProfile()
+                    : (existing.getBooking() != null ? existing.getBooking().getPassengerProfile() : null);
+            if (keyOwner == null || !keyOwner.getId().equals(passenger.profile().getId())) {
+                throw new AccessDeniedException("Payment idempotency key belongs to another passenger.");
+            }
+            return PaymentResponse.from(existing);
+        }
+
+        RideRequest rideRequest = rideRequestService.findRequestOrThrow(rideRequestId);
+        if (!rideRequest.getPassengerProfile().getId().equals(passenger.profile().getId())) {
+            throw new AccessDeniedException("You do not have permission to pay for another passenger's ride request.");
+        }
+        if (rideRequest.getStatus() != RideRequestStatus.DRIVER_ALLOCATION_PENDING) {
+            throw new InvalidRequestException("Cannot pay advance deposit for a request in status: " + rideRequest.getStatus() + ".");
+        }
+        if (rideRequest.isAdvancePaid()) {
+            throw new InvalidRequestException("Advance deposit has already been captured for this ride request.");
+        }
+        Instant now = Instant.now();
+        if (rideRequest.isPaymentExpired(now)) {
+            rideRequestService.expireOverdueRideRequests();
+            throw new InvalidRequestException("Ride request advance payment deadline (10 minutes) has expired.");
+        }
+
+        Optional<Payment> alreadyCaptured = paymentRepository.findFirstByRideRequestIdAndPaymentTypeAndStatus(
+                rideRequest.getId(),
+                PaymentType.ADVANCE_DEPOSIT,
+                PaymentStatus.CAPTURED
+        );
+        if (alreadyCaptured.isPresent()) {
+            throw new InvalidRequestException("ADVANCE_DEPOSIT payment is already CAPTURED for this ride request.");
+        }
+
+        String transactionRef = generateTransactionReference();
+        PaymentGatewayClient.GatewayOrderResult orderResult = paymentGatewayClient.createOrder(
+                transactionRef,
+                rideRequest.getAdvanceAmount(),
+                "INR"
+        );
+
+        Payment payment = new Payment(
+                transactionRef,
+                idempotencyKey,
+                rideRequest,
+                PaymentType.ADVANCE_DEPOSIT,
+                paymentGatewayClient.getProviderName(),
+                orderResult.gatewayOrderId(),
+                rideRequest.getAdvanceAmount(),
+                "INR"
+        );
+
+        Payment saved = paymentRepository.save(payment);
+        return PaymentResponse.from(saved != null ? saved : payment, null, rideRequest);
+    }
+
     @Transactional(noRollbackFor = InvalidRequestException.class)
     public PaymentResponse verifyPayment(String authenticatedEmail, VerifyPaymentRequest request) {
         BookingService.PassengerContext passenger = bookingService.resolveActivePassenger(authenticatedEmail);
@@ -143,7 +249,12 @@ public class PaymentService {
                 ));
 
         Booking booking = payment.getBooking();
-        if (!booking.getPassengerProfile().getId().equals(passenger.profile().getId())) {
+        RideRequest rideRequest = payment.getRideRequest();
+        PassengerProfile ownerProfile = booking != null
+                ? booking.getPassengerProfile()
+                : (rideRequest != null ? rideRequest.getPassengerProfile() : null);
+
+        if (ownerProfile == null || !ownerProfile.getId().equals(passenger.profile().getId())) {
             throw new AccessDeniedException("You do not have permission to verify another passenger's payment.");
         }
 
@@ -165,7 +276,9 @@ public class PaymentService {
         if (!validSignature) {
             payment.markFailed("Invalid gateway HMAC signature.");
             paymentRepository.save(payment);
-            releaseSeatsOnFailedPendingBooking(booking);
+            if (booking != null) {
+                releaseSeatsOnFailedPendingBooking(booking);
+            }
             throw new InvalidRequestException("Invalid payment gateway signature.");
         }
 
@@ -175,9 +288,39 @@ public class PaymentService {
             throw new InvalidRequestException("Gateway payment ID has already been processed.");
         }
 
+        Instant now = Instant.now();
+        if (booking == null && rideRequest != null) {
+            RideRequest lockedReq = rideRequestRepository.findByIdForUpdate(rideRequest.getId()).orElse(rideRequest);
+            if (lockedReq.isPaymentExpired(now)) {
+                payment.markFailed("Payment arrived after the 10-minute request deadline.");
+                paymentRepository.save(payment);
+                lockedReq.expireUnpaid("Advance payment deadline (10 minutes) expired.", now);
+                rideRequestRepository.save(lockedReq);
+                throw new InvalidRequestException("Ride request payment deadline expired.");
+            }
+            if (lockedReq.getStatus().isTerminal() || lockedReq.isAdvancePaid()) {
+                throw new InvalidRequestException("Ride request is no longer eligible for advance capture.");
+            }
+            Optional<Payment> existingReqCapture = paymentRepository.findFirstByRideRequestIdAndPaymentTypeAndStatus(
+                    lockedReq.getId(),
+                    payment.getPaymentType(),
+                    PaymentStatus.CAPTURED
+            );
+            if (existingReqCapture.isPresent() && !existingReqCapture.get().getId().equals(payment.getId())) {
+                payment.markFailed("Duplicate payment capture prevented for ride request.");
+                paymentRepository.save(payment);
+                throw new InvalidRequestException("Advance deposit is already CAPTURED for this ride request.");
+            }
+            Instant allocationDeadline = rideRequestService.computeAllocationDeadline(lockedReq.getDepartureTime(), now);
+            payment.markCaptured(request.gatewayPaymentId(), now);
+            lockedReq.recordAdvancePayment(payment.getAmount(), now, allocationDeadline);
+            rideRequestRepository.save(lockedReq);
+            Payment saved = paymentRepository.save(payment);
+            return PaymentResponse.from(saved != null ? saved : payment, null, lockedReq);
+        }
+
         Ride ride = rideRepository.findByIdForUpdate(booking.getRide().getId()).orElse(booking.getRide());
 
-        Instant now = Instant.now();
         if (booking.isPaymentExpired(now)) {
             payment.markFailed("Payment arrived after the 10-minute booking deadline.");
             paymentRepository.save(payment);
@@ -253,8 +396,28 @@ public class PaymentService {
             }
 
             Booking booking = payment.getBooking();
-            Ride ride = rideRepository.findByIdForUpdate(booking.getRide().getId()).orElse(booking.getRide());
             Instant now = Instant.now();
+            if (booking == null && payment.getRideRequest() != null) {
+                RideRequest lockedReq = rideRequestRepository.findByIdForUpdate(payment.getRideRequest().getId())
+                        .orElse(payment.getRideRequest());
+                if (lockedReq.isPaymentExpired(now)) {
+                    lockedReq.expireUnpaid("Advance payment deadline (10 minutes) expired.", now);
+                    rideRequestRepository.save(lockedReq);
+                }
+                if (lockedReq.getStatus().isTerminal() || lockedReq.isAdvancePaid()) {
+                    payment.markCaptured(gatewayPaymentId, now);
+                    reconcileLateRideRequestCapture(payment, lockedReq, now);
+                    Payment saved = paymentRepository.save(payment);
+                    return PaymentResponse.from(saved != null ? saved : payment);
+                }
+                Instant allocationDeadline = rideRequestService.computeAllocationDeadline(lockedReq.getDepartureTime(), now);
+                payment.markCaptured(gatewayPaymentId, now);
+                lockedReq.recordAdvancePayment(payment.getAmount(), now, allocationDeadline);
+                rideRequestRepository.save(lockedReq);
+                Payment saved = paymentRepository.save(payment);
+                return PaymentResponse.from(saved != null ? saved : payment);
+            }
+            Ride ride = rideRepository.findByIdForUpdate(booking.getRide().getId()).orElse(booking.getRide());
 
             if (booking.isPaymentExpired(now)) {
                 if (ride.getStatus().isEditable()) {
@@ -308,7 +471,9 @@ public class PaymentService {
                     : "Payment failed at gateway.";
             payment.markFailed(failureReason);
             Payment saved = paymentRepository.save(payment);
-            releaseSeatsOnFailedPendingBooking(payment.getBooking());
+            if (payment.getBooking() != null) {
+                releaseSeatsOnFailedPendingBooking(payment.getBooking());
+            }
             return PaymentResponse.from(saved != null ? saved : payment);
         }
 
@@ -401,6 +566,34 @@ public class PaymentService {
                 new BigDecimal("100.00"),
                 RefundStatus.INITIATED,
                 "Automatic reconciliation refund for late or ineligible payment capture."
+        );
+        PaymentGatewayClient.GatewayRefundResult gatewayResult = paymentGatewayClient.initiateRefund(
+                payment.getGatewayPaymentId(),
+                payment.getAmount(),
+                refundRef
+        );
+        if (gatewayResult.success()) {
+            refund.markProcessed(gatewayResult.gatewayRefundId(), now);
+            payment.markRefunded(false);
+        } else {
+            refund.markFailed(gatewayResult.failureReason());
+        }
+        refundRepository.save(refund);
+    }
+
+    private void reconcileLateRideRequestCapture(Payment payment, RideRequest rideRequest, Instant now) {
+        if (refundRepository.existsByRideRequestId(rideRequest.getId())) {
+            return;
+        }
+        String refundRef = "RF-REC-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+        Refund refund = Refund.forRideRequest(
+                refundRef,
+                rideRequest,
+                payment,
+                payment.getAmount(),
+                new BigDecimal("100.00"),
+                RefundStatus.INITIATED,
+                "Automatic reconciliation refund for late or ineligible ride request payment capture."
         );
         PaymentGatewayClient.GatewayRefundResult gatewayResult = paymentGatewayClient.initiateRefund(
                 payment.getGatewayPaymentId(),

@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +46,7 @@ public class BookingService {
 
     public static final long PAYMENT_DEADLINE_MINUTES = 10;
     private static final int MAX_PAGE_SIZE = 100;
+    private static final ZoneId AIRPORT_ZONE = ZoneId.of("Asia/Kolkata");
 
     private final UserRepository userRepository;
     private final PassengerProfileRepository passengerProfileRepository;
@@ -87,6 +89,10 @@ public class BookingService {
                 throw new AccessDeniedException("Idempotency key belongs to another passenger.");
             }
             return BookingResponse.from(existing);
+        }
+
+        if (request.rideId() == null || request.rideId() <= 0) {
+            throw new InvalidRequestException("Valid Ride ID must be greater than zero.");
         }
 
         // Acquire PESSIMISTIC_WRITE lock on Ride (combined with @Version optimistic locking)
@@ -293,7 +299,7 @@ public class BookingService {
                 ride.getDriverProfile().getUser(),
                 ride.getDriverProfile(),
                 ride.getVehicle(),
-                LocalDate.now()
+                LocalDate.now(AIRPORT_ZONE)
         );
         if (!verification.eligibleForDispatch()
                 || !verification.expiredDocuments().isEmpty()

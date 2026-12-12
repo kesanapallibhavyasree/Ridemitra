@@ -162,5 +162,17 @@ public interface BookingRepository extends BaseRepository<Booking, Long> {
             @Param("statuses") Collection<BookingStatus> statuses
     );
 
+    @Query("""
+            SELECT COALESCE(SUM(b.seatsBooked), 0) FROM Booking b
+            WHERE b.ride.id = :rideId
+              AND (b.status = com.ridemitra.backend.entity.enums.BookingStatus.CONFIRMED
+                   OR (b.status = com.ridemitra.backend.entity.enums.BookingStatus.PENDING_PAYMENT
+                       AND b.paymentExpiresAt > :cutoff))
+            """)
+    long countActiveReservedSeats(
+            @Param("rideId") Long rideId,
+            @Param("cutoff") Instant cutoff
+    );
+
     long countByStatus(BookingStatus status);
 }

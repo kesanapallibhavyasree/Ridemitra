@@ -63,6 +63,7 @@ enum class PassengerSubScreen {
     DRIVER_VEHICLE_DETAILS,
     FARE_BREAKDOWN,
     PAYMENT,
+    RIDE_REQUEST_STATUS,
     BOOKING_CONFIRMATION,
     RIDE_HISTORY,
     NOTIFICATIONS,
@@ -151,6 +152,7 @@ fun PassengerMainScreen(
                     currentTab = BottomNavItem.PassengerMyRides
                     PassengerSubScreen.HOME
                 }
+                PassengerSubScreen.RIDE_REQUEST_STATUS -> PassengerSubScreen.HOME
                 PassengerSubScreen.BOOKING_CONFIRMATION -> PassengerSubScreen.HOME
                 PassengerSubScreen.RIDE_HISTORY -> PassengerSubScreen.HOME
                 PassengerSubScreen.NOTIFICATIONS -> PassengerSubScreen.HOME
@@ -316,6 +318,9 @@ fun PassengerMainScreen(
                         }
 
                         PassengerSubScreen.MATCHING_RESULTS -> {
+                            val resolvedPillar = selectedAirport.pickupPillars.firstOrNull {
+                                it.contains(selectedTerminal.split(" ").firstOrNull().orEmpty(), ignoreCase = true)
+                            } ?: selectedAirport.pickupPillars.firstOrNull() ?: "Arrival Pillar"
                             MatchingResultsScreen(
                                 airport = selectedAirport,
                                 destination = selectedDestination ?: allAirportDestinations[0],
@@ -328,11 +333,34 @@ fun PassengerMainScreen(
                                 onRetryMatching = {
                                     currentSubScreen = PassengerSubScreen.RIDE_MATCHING
                                 },
+                                pickupTerminal = selectedTerminal,
+                                pickupPillar = resolvedPillar,
+                                preferences = ridePreferences,
+                                isCreatingRequest = passengerState.isCreatingBooking,
+                                onBookAirportRequest = { sharingCount ->
+                                    val dest = selectedDestination ?: allAirportDestinations[0]
+                                    passengerViewModel.createRideRequest(
+                                        airport = selectedAirport,
+                                        terminal = selectedTerminal,
+                                        pillar = resolvedPillar,
+                                        destination = dest,
+                                        preferences = ridePreferences,
+                                        sharingPassengerCount = sharingCount,
+                                        idempotencyKey = "req-${java.util.UUID.randomUUID()}"
+                                    ) {
+                                        bookingAttemptNonce++
+                                        currentSubScreen = PassengerSubScreen.PAYMENT
+                                    }
+                                },
                                 onProceedToVehicleDetails = {
                                     currentSubScreen = PassengerSubScreen.DRIVER_VEHICLE_DETAILS
                                 },
                                 onSwitchToSoloAlternative = {
                                     ridePreferences = ridePreferences.copy(rideType = RideOptionType.SOLO_RIDE)
+                                    currentSubScreen = PassengerSubScreen.RIDE_MATCHING
+                                },
+                                onSwitchToSharedAlternative = {
+                                    ridePreferences = ridePreferences.copy(rideType = RideOptionType.SHARED_POOL)
                                     currentSubScreen = PassengerSubScreen.RIDE_MATCHING
                                 },
                                 onBackClick = { currentSubScreen = PassengerSubScreen.RIDE_CATEGORY }
@@ -374,7 +402,7 @@ fun PassengerMainScreen(
                                 isBookingInProgress = passengerState.isCreatingBooking,
                                 errorMessage = passengerState.errorMessage,
                                 onProceedToFareBreakdown = {
-                                    if (selectedRide == null) {
+                                    if (selectedRide == null || selectedRide.rideId <= 0L) {
                                         scope.launch {
                                             snackbarHostState.showSnackbar("Please select an actual eligible ride first.")
                                         }
@@ -461,15 +489,9 @@ fun PassengerMainScreen(
                         PassengerSubScreen.PAYMENT -> {
                             val pending = passengerState.pendingBooking
                             val confirmed = passengerState.confirmedBooking
+                            val pendingRequest = passengerState.activeRideRequest
                             val displayBooking = pending ?: confirmed
-                            if (displayBooking == null) {
-                                LaunchedEffect(currentSubScreen) {
-                                    if (currentSubScreen == PassengerSubScreen.PAYMENT) {
-                                        currentTab = BottomNavItem.PassengerMyRides
-                                        currentSubScreen = PassengerSubScreen.HOME
-                                    }
-                                }
-                            } else {
+                            if (displayBooking != null) {
                                 val paymentKey = remember(displayBooking.bookingId) { "pay-adv-${displayBooking.bookingId}" }
                                 LaunchedEffect(displayBooking.bookingId) {
                                     if (displayBooking.status == "PENDING_PAYMENT") {
@@ -527,6 +549,130 @@ fun PassengerMainScreen(
                                         currentSubScreen = PassengerSubScreen.HOME
                                     }
                                 )
+                            } else if (pendingRequest != null) {
+                                val reqPayKey = remember(pendingRequest.rideRequestId) { "pay-req-${pendingRequest.rideRequestId}" }
+                                LaunchedEffect(pendingRequest.rideRequestId) {
+                                    if (pendingRequest.status == "DRIVER_ALLOCATION_PENDING" && !pendingRequest.advancePaid) {
+                                        passengerViewModel.initiateRideRequestAdvanceOrder(
+                                            requestId = pendingRequest.rideRequestId,
+                                            paymentIdempotencyKey = reqPayKey
+                                        )
+                                    }
+                                }
+                                val syntheticSummary = com.ridemitra.app.data.remote.dto.BookingResponse(
+                                    bookingId = pendingRequest.rideRequestId,
+                                    bookingReference = pendingRequest.requestReference,
+                                    rideId = pendingRequest.assignedRideId ?: 0L,
+                                    passengerProfileId = pendingRequest.passengerProfileId,
+                                    passengerName = pendingRequest.passengerName,
+                                    rideOptionType = pendingRequest.rideOptionType,
+                                    requestedSeats = pendingRequest.requestedSeats,
+                                    seatsBooked = pendingRequest.requestedSeats,
+                                    luggageBagsBooked = pendingRequest.requiredLuggageBags,
+                                    unitFare = pendingRequest.unitFare,
+                                    originalAmount = pendingRequest.originalAmount,
+                                    discountCode = pendingRequest.discountCode,
+                                    discountPercent = pendingRequest.discountPercent,
+                                    discountAmount = pendingRequest.discountAmount,
+                                    finalAmount = pendingRequest.finalAmount,
+                                    advanceAmount = pendingRequest.advanceAmount,
+                                    remainingAmount = pendingRequest.remainingAmount,
+                                    paidAmount = pendingRequest.paidAmount,
+                                    status = pendingRequest.status,
+                                    paymentExpiresAt = pendingRequest.paymentExpiresAt,
+                                    cancellationReason = pendingRequest.cancellationReason,
+                                    sourceAirportCode = pendingRequest.sourceAirportCode,
+                                    pickupTerminal = pendingRequest.pickupTerminal,
+                                    pickupPillar = pendingRequest.pickupPillar,
+                                    destinationName = pendingRequest.destinationName,
+                                    destinationLocality = pendingRequest.destinationLocality,
+                                    departureTime = pendingRequest.departureTime,
+                                    driverName = pendingRequest.assignedDriverName ?: "Awaiting Driver Assignment",
+                                    vehicleRegistrationNumber = pendingRequest.assignedVehicleRegistration ?: "Pending",
+                                    vehicleCategory = pendingRequest.assignedVehicleCategory ?: "COMMERCIAL"
+                                )
+                                AdvancePaymentScreen(
+                                    booking = syntheticSummary,
+                                    payment = passengerState.initiatedPayment?.takeIf { it.rideRequestId == pendingRequest.rideRequestId },
+                                    isInitiating = passengerState.isInitiatingPayment,
+                                    isVerifying = passengerState.isVerifyingPayment,
+                                    failureMessage = passengerState.paymentFailureReason ?: passengerState.errorMessage,
+                                    isDriverAllocationRequest = true,
+                                    onPayTestAdvance = {
+                                        passengerViewModel.verifyRideRequestAdvancePayment(
+                                            requestId = pendingRequest.rideRequestId,
+                                            paymentIdempotencyKey = reqPayKey
+                                        ) {
+                                            currentSubScreen = PassengerSubScreen.RIDE_REQUEST_STATUS
+                                        }
+                                    },
+                                    onSimulateFailure = {},
+                                    onRetryInitiate = {
+                                        passengerViewModel.initiateRideRequestAdvanceOrder(
+                                            requestId = pendingRequest.rideRequestId,
+                                            paymentIdempotencyKey = "pay-req-${pendingRequest.rideRequestId}-${System.currentTimeMillis()}"
+                                        )
+                                    },
+                                    onCancelBooking = {
+                                        passengerViewModel.cancelRideRequest(
+                                            requestId = pendingRequest.rideRequestId,
+                                            reason = "Passenger cancelled pending airport ride request."
+                                        ) { result ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(result.message)
+                                            }
+                                            currentTab = BottomNavItem.PassengerMyRides
+                                            currentSubScreen = PassengerSubScreen.HOME
+                                        }
+                                    },
+                                    onPayLater = {
+                                        currentTab = BottomNavItem.PassengerMyRides
+                                        currentSubScreen = PassengerSubScreen.HOME
+                                    },
+                                    onSearchRides = {
+                                        currentSubScreen = PassengerSubScreen.DESTINATION_SEARCH
+                                    },
+                                    onBackClick = {
+                                        currentTab = BottomNavItem.PassengerMyRides
+                                        currentSubScreen = PassengerSubScreen.HOME
+                                    }
+                                )
+                            } else {
+                                LaunchedEffect(currentSubScreen) {
+                                    if (currentSubScreen == PassengerSubScreen.PAYMENT) {
+                                        currentTab = BottomNavItem.PassengerMyRides
+                                        currentSubScreen = PassengerSubScreen.HOME
+                                    }
+                                }
+                            }
+                        }
+
+                        PassengerSubScreen.RIDE_REQUEST_STATUS -> {
+                            val req = passengerState.activeRideRequest
+                            if (req != null) {
+                                RideRequestStatusScreen(
+                                    rideRequest = req,
+                                    refund = passengerState.refundsByRideRequestId[req.rideRequestId],
+                                    isLoading = passengerState.isLoadingBookings,
+                                    onRefreshStatus = { passengerViewModel.refreshRideRequestStatus(req.rideRequestId) },
+                                    onPayAdvance = { currentSubScreen = PassengerSubScreen.PAYMENT },
+                                    onCancelRequest = { reason ->
+                                        passengerViewModel.cancelRideRequest(req.rideRequestId, reason) { result ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(result.message)
+                                            }
+                                        }
+                                    },
+                                    onViewMyRides = {
+                                        currentSubScreen = PassengerSubScreen.HOME
+                                        currentTab = BottomNavItem.PassengerMyRides
+                                    },
+                                    onBackHome = { currentSubScreen = PassengerSubScreen.HOME }
+                                )
+                            } else {
+                                LaunchedEffect(currentSubScreen) {
+                                    currentSubScreen = PassengerSubScreen.HOME
+                                }
                             }
                         }
 
@@ -599,6 +745,8 @@ fun PassengerMainScreen(
                             activeBookings = activeBookingsList,
                             allBackendBookings = passengerState.bookings,
                             refundsByBookingId = passengerState.refundsByBookingId,
+                            rideRequests = passengerState.rideRequests,
+                            refundsByRideRequestId = passengerState.refundsByRideRequestId,
                             isLoading = passengerState.isLoadingBookings,
                             onRefresh = { passengerViewModel.loadBookings() },
                             onPayPendingBooking = { bk ->
@@ -607,6 +755,25 @@ fun PassengerMainScreen(
                             },
                             onLoadRefund = { bookingId ->
                                 passengerViewModel.loadRefundForBooking(bookingId)
+                            },
+                            onPayPendingRequest = { rr ->
+                                passengerViewModel.setPendingRideRequestForPayment(rr)
+                                currentSubScreen = PassengerSubScreen.PAYMENT
+                            },
+                            onViewRequestDetails = { rr ->
+                                passengerViewModel.setPendingRideRequestForPayment(rr)
+                                passengerViewModel.refreshRideRequestStatus(rr.rideRequestId)
+                                currentSubScreen = PassengerSubScreen.RIDE_REQUEST_STATUS
+                            },
+                            onCancelRideRequest = { requestId, reason ->
+                                passengerViewModel.cancelRideRequest(requestId, reason) { result ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(result.message)
+                                    }
+                                }
+                            },
+                            onLoadRequestRefund = { requestId ->
+                                passengerViewModel.loadRefundForRideRequest(requestId)
                             },
                             onViewRideHistory = { currentSubScreen = PassengerSubScreen.RIDE_HISTORY },
                             onBookNewRide = { currentSubScreen = PassengerSubScreen.DESTINATION_SEARCH },

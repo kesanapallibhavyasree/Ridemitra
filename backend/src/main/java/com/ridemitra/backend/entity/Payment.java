@@ -37,6 +37,7 @@ import java.time.Instant;
         },
         indexes = {
                 @Index(name = "idx_payments_booking_type", columnList = "booking_id, payment_type"),
+                @Index(name = "idx_payments_ride_request_type", columnList = "ride_request_id, payment_type"),
                 @Index(name = "idx_payments_status", columnList = "status")
         }
 )
@@ -56,14 +57,19 @@ public class Payment extends BaseEntity {
     @Column(name = "idempotency_key", nullable = false, length = 64)
     private String idempotencyKey;
 
-    @NotNull
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "booking_id",
-            nullable = false,
             foreignKey = @ForeignKey(name = "fk_payment_booking")
     )
     private Booking booking;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "ride_request_id",
+            foreignKey = @ForeignKey(name = "fk_payment_ride_request")
+    )
+    private RideRequest rideRequest;
 
     @NotNull
     @Enumerated(EnumType.STRING)
@@ -130,6 +136,34 @@ public class Payment extends BaseEntity {
         this.status = PaymentStatus.INITIATED;
     }
 
+    public Payment(
+            String transactionReference,
+            String idempotencyKey,
+            RideRequest rideRequest,
+            PaymentType paymentType,
+            String gatewayProvider,
+            String gatewayOrderId,
+            BigDecimal amount,
+            String currency
+    ) {
+        this.transactionReference = transactionReference;
+        this.idempotencyKey = idempotencyKey;
+        this.rideRequest = rideRequest;
+        this.paymentType = paymentType;
+        this.gatewayProvider = gatewayProvider;
+        this.gatewayOrderId = gatewayOrderId;
+        this.amount = amount;
+        this.currency = currency != null ? currency : "INR";
+        this.status = PaymentStatus.INITIATED;
+    }
+
+    public void assignConvertedBooking(Booking convertedBooking) {
+        if (convertedBooking == null) {
+            throw new InvalidRequestException("Converted booking must not be null.");
+        }
+        this.booking = convertedBooking;
+    }
+
     public void markCaptured(String gatewayPaymentId, Instant paidAt) {
         if (status == PaymentStatus.CAPTURED) {
             return;
@@ -172,6 +206,10 @@ public class Payment extends BaseEntity {
 
     public Booking getBooking() {
         return booking;
+    }
+
+    public RideRequest getRideRequest() {
+        return rideRequest;
     }
 
     public PaymentType getPaymentType() {

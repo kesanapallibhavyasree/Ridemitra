@@ -89,6 +89,12 @@ class RideBookingJpaIntegrationTest {
     private RefundRepository refundRepository;
 
     @Autowired
+    private RideRequestRepository rideRequestRepository;
+
+    @Autowired
+    private RideRequestRejectionRepository rideRequestRejectionRepository;
+
+    @Autowired
     private RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
@@ -112,8 +118,10 @@ class RideBookingJpaIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        rideRequestRejectionRepository.deleteAll();
         refundRepository.deleteAll();
         paymentRepository.deleteAll();
+        rideRequestRepository.deleteAll();
         bookingRepository.deleteAll();
         rideRepository.deleteAll();
         vehicleRepository.deleteAll();

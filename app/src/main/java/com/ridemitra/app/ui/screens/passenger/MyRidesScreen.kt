@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ridemitra.app.data.remote.dto.BookingResponse
 import com.ridemitra.app.data.remote.dto.RefundResponse
+import com.ridemitra.app.data.remote.dto.RideRequestResponse
 import com.ridemitra.app.domain.model.BookingStatus
 import com.ridemitra.app.domain.model.FareEstimate
 import com.ridemitra.app.domain.model.RideBooking
@@ -96,10 +97,16 @@ fun MyRidesScreen(
     onRideCancelled: (String) -> Unit = {},
     allBackendBookings: List<BookingResponse>? = null,
     refundsByBookingId: Map<Long, RefundResponse> = emptyMap(),
+    rideRequests: List<RideRequestResponse> = emptyList(),
+    refundsByRideRequestId: Map<Long, RefundResponse> = emptyMap(),
     isLoading: Boolean = false,
     onRefresh: () -> Unit = {},
     onPayPendingBooking: (BookingResponse) -> Unit = {},
     onLoadRefund: (Long) -> Unit = {},
+    onPayPendingRequest: (RideRequestResponse) -> Unit = {},
+    onViewRequestDetails: (RideRequestResponse) -> Unit = {},
+    onCancelRideRequest: (Long, String) -> Unit = { _, _ -> },
+    onLoadRequestRefund: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var bookingToCancel by remember { mutableStateOf<RideBooking?>(null) }
@@ -177,11 +184,24 @@ fun MyRidesScreen(
                 else allBackendBookings.filter { it.status == selectedFilter }
             }
 
-            if (isLoading && filtered.isEmpty()) {
+            val filteredRequests = remember(rideRequests, allBackendBookings, selectedFilter) {
+                val visibleReqs = rideRequests.filterNot { rr ->
+                    rr.status == "ASSIGNED" && allBackendBookings.any { bk -> bk.bookingId == rr.convertedBookingId }
+                }
+                when (selectedFilter) {
+                    "ALL" -> visibleReqs
+                    "PENDING_PAYMENT" -> visibleReqs.filter { it.status == "DRIVER_ALLOCATION_PENDING" }
+                    "CONFIRMED" -> visibleReqs.filter { it.status == "ASSIGNED" }
+                    "CANCELLED" -> visibleReqs.filter { it.status == "CANCELLED" || it.status == "EXPIRED_NO_DRIVER" || it.status == "EXPIRED_UNPAID" }
+                    else -> emptyList()
+                }
+            }
+
+            if (isLoading && filtered.isEmpty() && filteredRequests.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = PrimaryNavy)
                 }
-            } else if (filtered.isEmpty()) {
+            } else if (filtered.isEmpty() && filteredRequests.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center
@@ -209,6 +229,113 @@ fun MyRidesScreen(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (filteredRequests.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "On-Demand Airport Ride Requests (${filteredRequests.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = RoyalBlue,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        items(filteredRequests, key = { "req-${it.rideRequestId}" }) { rr ->
+                            val reqRefund = refundsByRideRequestId[rr.rideRequestId]
+                            RideMitraCard(modifier = Modifier.fillMaxWidth(), borderColor = RoyalBlue.copy(alpha = 0.35f), elevation = 2.dp) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Request ${rr.requestReference}",
+                                                style = MaterialTheme.typography.labelSmall.copy(color = RoyalBlue, fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "${rr.sourceAirportCode} (${rr.pickupTerminal}) → ${rr.destinationName}",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                            )
+                                            Text(
+                                                text = when {
+                                                    rr.status == "ASSIGNED" && !rr.assignedDriverName.isNullOrBlank() ->
+                                                        "Driver: ${rr.assignedDriverName} • ${rr.assignedVehicleModel ?: "Cab"} (${rr.assignedVehicleRegistration ?: ""})"
+                                                    rr.status == "DRIVER_ALLOCATION_PENDING" && rr.advancePaid ->
+                                                        "Awaiting eligible driver acceptance (no driver assigned yet)"
+                                                    rr.status == "DRIVER_ALLOCATION_PENDING" ->
+                                                        "Advance payment pending before driver dispatch"
+                                                    else -> rr.cancellationReason ?: rr.status
+                                                },
+                                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                            )
+                                        }
+                                        StatusBadge(
+                                            text = rr.status,
+                                            variant = when (rr.status) {
+                                                "ASSIGNED" -> BadgeVariant.SUCCESS
+                                                "DRIVER_ALLOCATION_PENDING" -> BadgeVariant.WARNING
+                                                else -> BadgeVariant.NEUTRAL
+                                            }
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val reqRemaining = (rr.finalAmount - rr.paidAmount).coerceAtLeast(0.0)
+                                    Text(
+                                        text = "${rr.rideOptionType} • ${rr.requestedSeats} seat(s) • Total: ${FareEstimate.formatCurrency(rr.finalAmount)} • Paid: ${FareEstimate.formatCurrency(rr.paidAmount)} • Remaining: ${FareEstimate.formatCurrency(reqRemaining)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = PrimaryNavy, fontWeight = FontWeight.SemiBold)
+                                    )
+                                    if (rr.status == "DRIVER_ALLOCATION_PENDING" && !rr.advancePaid) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        RideMitraButton(
+                                            text = "Pay 10% Advance (${FareEstimate.formatCurrency(rr.advanceAmount)})",
+                                            onClick = { onPayPendingRequest(rr) },
+                                            gradient = PrimaryGradient
+                                        )
+                                    } else if (rr.status == "DRIVER_ALLOCATION_PENDING") {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            RideMitraOutlinedButton(
+                                                text = "Track Allocation",
+                                                onClick = { onViewRequestDetails(rr) },
+                                                borderColor = RoyalBlue,
+                                                textColor = RoyalBlue,
+                                                modifier = Modifier.weight(1f),
+                                                height = 36.dp
+                                            )
+                                            RideMitraOutlinedButton(
+                                                text = "Cancel",
+                                                onClick = { onCancelRideRequest(rr.rideRequestId, "Passenger cancelled pending airport ride request.") },
+                                                borderColor = Color(0xFFFCA5A5),
+                                                textColor = ErrorRed,
+                                                modifier = Modifier.weight(1f),
+                                                height = 36.dp
+                                            )
+                                        }
+                                    } else if (rr.status == "CANCELLED" || rr.status == "EXPIRED_NO_DRIVER") {
+                                        if (reqRefund != null) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Refund ${reqRefund.refundReference}: ${FareEstimate.formatCurrency(reqRefund.refundAmount)} (${reqRefund.refundPercentage.toInt()}% • ${reqRefund.status})",
+                                                style = MaterialTheme.typography.bodySmall.copy(color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                            )
+                                        } else if (rr.paidAmount > 0.0) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            RideMitraOutlinedButton(
+                                                text = "View Request Refund",
+                                                onClick = { onLoadRequestRefund(rr.rideRequestId) },
+                                                borderColor = RoyalBlue,
+                                                textColor = RoyalBlue,
+                                                height = 36.dp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     items(filtered, key = { it.bookingId }) { bk ->
                         val refund = refundsByBookingId[bk.bookingId]
                         RideMitraCard(modifier = Modifier.fillMaxWidth(), elevation = 2.dp) {

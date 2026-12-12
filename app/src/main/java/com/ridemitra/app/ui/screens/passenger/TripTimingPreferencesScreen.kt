@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,9 +75,24 @@ fun TripTimingPreferencesScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val istZone = remember { java.time.ZoneId.of("Asia/Kolkata") }
+    val defaultCustom = remember { java.time.ZonedDateTime.now(istZone).plusMinutes(90) }
     var departureTiming by remember { mutableStateOf(currentPreferences.departureTiming) }
     var maxWaitingTime by remember { mutableIntStateOf(currentPreferences.maxWaitingMinutes) }
     var maxDetour by remember { mutableIntStateOf(currentPreferences.maxDetourMinutes) }
+    var customDateText by remember {
+        mutableStateOf(
+            currentPreferences.customDepartureDate
+                ?: defaultCustom.toLocalDate().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE)
+        )
+    }
+    var customTimeText by remember {
+        mutableStateOf(
+            currentPreferences.customDepartureTime
+                ?: defaultCustom.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        )
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val scrollState = rememberScrollState()
 
@@ -125,8 +141,11 @@ fun TripTimingPreferencesScreen(
 
                     val timingOptions = listOf(
                         "Ready Now (At Terminal Curb)",
-                        "+15 Mins (Collecting Luggage)",
-                        "+30 Mins (Flight Just Landed)"
+                        "+30 Mins (Collecting Luggage)",
+                        "+60 Mins (Next Hour)",
+                        "+90 Mins",
+                        "+2 Hours",
+                        "Custom Date & Time (IST)"
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,7 +161,10 @@ fun TripTimingPreferencesScreen(
                                         if (isChosen) RoyalBlue else BorderLight,
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .clickable { departureTiming = option }
+                                    .clickable {
+                                        departureTiming = option
+                                        validationError = null
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -157,6 +179,26 @@ fun TripTimingPreferencesScreen(
                                 if (isChosen) {
                                     StatusBadge(text = "ACTIVE", variant = BadgeVariant.ROYAL)
                                 }
+                            }
+                        }
+
+                        if (departureTiming == "Custom Date & Time (IST)") {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = customDateText,
+                                    onValueChange = { customDateText = it; validationError = null },
+                                    label = { Text("Date (yyyy-MM-dd)") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = customTimeText,
+                                    onValueChange = { customTimeText = it; validationError = null },
+                                    label = { Text("Time IST (HH:mm)") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
                             }
                         }
                     }
@@ -204,7 +246,7 @@ fun TripTimingPreferencesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(5, 10, 15, 20).forEach { mins ->
+                        listOf(30, 60, 90, 120).forEach { mins ->
                             val isSelected = maxWaitingTime == mins
                             Box(
                                 modifier = Modifier
@@ -229,7 +271,12 @@ fun TripTimingPreferencesScreen(
                                         )
                                     )
                                     Text(
-                                        text = if (mins <= 10) "Fastest" else "Max Matches",
+                                        text = when (mins) {
+                                            30 -> "Strict"
+                                            60 -> "Default"
+                                            90 -> "Flexible"
+                                            else -> "Relaxed"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = if (isSelected) PrimaryNavy.copy(alpha = 0.8f) else TextMuted,
                                             fontSize = 9.sp
@@ -321,16 +368,43 @@ fun TripTimingPreferencesScreen(
                 }
             }
 
+            validationError?.let { err ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color(0xFFDC2626),
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             RideMitraButton(
                 text = "Proceed to Ride Category",
                 onClick = {
+                    if (departureTiming == "Custom Date & Time (IST)") {
+                        val validCustom = try {
+                            val d = java.time.LocalDate.parse(customDateText.trim())
+                            val t = java.time.LocalTime.parse(customTimeText.trim())
+                            val zdt = java.time.ZonedDateTime.of(d, t, istZone)
+                            zdt.toInstant().isAfter(java.time.Instant.now().minusSeconds(60))
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!validCustom) {
+                            validationError = "Enter a valid future IST Date (yyyy-MM-dd) & Time (HH:mm)."
+                            return@RideMitraButton
+                        }
+                    }
                     onSavePreferences(
                         currentPreferences.copy(
                             departureTiming = departureTiming,
                             maxWaitingMinutes = maxWaitingTime,
-                            maxDetourMinutes = maxDetour
+                            maxDetourMinutes = maxDetour,
+                            customDepartureDate = if (departureTiming == "Custom Date & Time (IST)") customDateText.trim() else null,
+                            customDepartureTime = if (departureTiming == "Custom Date & Time (IST)") customTimeText.trim() else null
                         )
                     )
                 },

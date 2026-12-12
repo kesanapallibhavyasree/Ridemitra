@@ -10,13 +10,17 @@ import com.ridemitra.app.data.remote.dto.BookingCancellationResponse
 import com.ridemitra.app.data.remote.dto.BookingResponse
 import com.ridemitra.app.data.remote.dto.CancelBookingRequest
 import com.ridemitra.app.data.remote.dto.CreateBookingRequest
+import com.ridemitra.app.data.remote.dto.CreateRideRequestPayload
 import com.ridemitra.app.data.remote.dto.InitiatePaymentRequest
+import com.ridemitra.app.data.remote.dto.InitiateRideRequestPaymentPayload
 import com.ridemitra.app.data.remote.dto.PassengerProfileResponse
 import com.ridemitra.app.data.remote.dto.PaymentResponse
 import com.ridemitra.app.data.remote.dto.RefundResponse
 import com.ridemitra.app.data.remote.dto.RideMatchItemResponse
 import com.ridemitra.app.data.remote.dto.RideMatchRequest
 import com.ridemitra.app.data.remote.dto.RideMatchResponse
+import com.ridemitra.app.data.remote.dto.RideRequestCancellationResponse
+import com.ridemitra.app.data.remote.dto.RideRequestResponse
 import com.ridemitra.app.data.remote.dto.UpdatePassengerProfileRequest
 import com.ridemitra.app.data.remote.dto.VerifyPaymentRequest
 import com.ridemitra.app.data.remote.safeApiCall
@@ -51,6 +55,9 @@ data class PassengerUiState(
     val isLoadingBookings: Boolean = false,
     val bookings: List<BookingResponse> = emptyList(),
     val refundsByBookingId: Map<Long, RefundResponse> = emptyMap(),
+    val rideRequests: List<RideRequestResponse> = emptyList(),
+    val refundsByRideRequestId: Map<Long, RefundResponse> = emptyMap(),
+    val activeRideRequest: RideRequestResponse? = null,
     val isCreatingBooking: Boolean = false,
     val isInitiatingPayment: Boolean = false,
     val isVerifyingPayment: Boolean = false,
@@ -156,10 +163,10 @@ class PassengerViewModel(
                 LuggageOption.ONE_TROLLEY -> 1
                 LuggageOption.TWO_OR_MORE -> 2
             }
-            val offsetMinutes = if (preferences.departureTiming.contains("15")) 15L else 0L
-            val departureTime = Instant.now()
-                .plus(30L + offsetMinutes, ChronoUnit.MINUTES)
-                .toString()
+            val istZone = ZoneId.of("Asia/Kolkata")
+            val departureTime = resolvePreferredDepartureInstant(preferences, istZone).toString()
+            val waitingMinutes = preferences.maxWaitingMinutes.coerceIn(15, 120)
+            val earlyMinutes = (waitingMinutes / 3).coerceIn(15, 60)
 
             val request = RideMatchRequest(
                 sourceAirportCode = airport.code,
@@ -167,54 +174,21 @@ class PassengerViewModel(
                 destinationName = destination.name,
                 destinationLocality = destination.locality,
                 preferredDepartureTime = departureTime,
-                maxEarlyMinutes = 45,
-                maxWaitingMinutes = preferences.maxWaitingMinutes.coerceIn(120, 240),
-                maxStraightLineDistanceKm = preferences.maxDetourMinutes.toDouble().coerceIn(1.0, 50.0),
+                maxEarlyMinutes = earlyMinutes,
+                maxWaitingMinutes = waitingMinutes,
+                maxStraightLineDistanceKm = preferences.maxDetourMinutes.toDouble().coerceIn(5.0, 50.0),
                 requestedSeats = preferences.passengerCount.coerceIn(1, 7),
                 requiredLuggageBags = luggageCount,
                 rideOptionType = preferences.rideType.name,
-                includeAlternatives = true,
+                includeAlternatives = waitingMinutes > 60,
                 limit = 15
             )
 
             when (val res = safeApiCall { passengerApi.findMatches(request) }) {
                 is ApiResult.Success -> {
-                    var matchResponse = res.data
-                    if (matchResponse.matches.isEmpty() && matchResponse.alternatives.isEmpty()) {
-                        val searchRes = safeApiCall {
-                            passengerApi.searchRides(
-                                airportCode = airport.code,
-                                minSeats = preferences.passengerCount.coerceIn(1, 7),
-                                page = 0,
-                                size = 15
-                            )
-                        }
-                        if (searchRes is ApiResult.Success && searchRes.data.content.isNotEmpty()) {
-                            val eligibleAlt = searchRes.data.content
-                                .filter { r ->
-                                    r.availableLuggageBags >= luggageCount &&
-                                        (preferences.rideType != RideOptionType.SOLO_RIDE || r.availableSeats == r.totalOfferedSeats)
-                                }
-                                .map { r ->
-                                    RideMatchItemResponse(
-                                        ride = r,
-                                        matchScore = 60.0,
-                                        matchQuality = "ALTERNATIVE",
-                                        matchReasons = listOf("Scheduled ride from ${r.sourceAirportCode} (${r.pickupTerminal})")
-                                    )
-                                }
-                            if (eligibleAlt.isNotEmpty()) {
-                                matchResponse = RideMatchResponse(
-                                    exactMatchCount = 0,
-                                    alternativeCount = eligibleAlt.size,
-                                    matches = emptyList(),
-                                    alternatives = eligibleAlt,
-                                    summaryMessage = "Showing ${eligibleAlt.size} eligible scheduled ride(s) from ${airport.code}."
-                                )
-                            }
-                        }
-                    }
-                    val best = matchResponse.matches.firstOrNull() ?: matchResponse.alternatives.firstOrNull()
+                    val matchResponse = res.data
+                    val best = (matchResponse.matches.firstOrNull() ?: matchResponse.alternatives.firstOrNull())
+                        ?.takeIf { it.ride.rideId > 0L }
                     _uiState.value = _uiState.value.copy(
                         isMatching = false,
                         matchResponse = matchResponse,
@@ -225,7 +199,10 @@ class PassengerViewModel(
                 is ApiResult.Error -> {
                     _uiState.value = _uiState.value.copy(
                         isMatching = false,
-                        matchResponse = RideMatchResponse(),
+                        matchResponse = RideMatchResponse(
+                            summaryMessage = res.message,
+                            noMatchReasons = listOf("Unable to evaluate matches cleanly")
+                        ),
                         errorMessage = res.message
                     )
                     onComplete()
@@ -264,6 +241,12 @@ class PassengerViewModel(
         idempotencyKey: String,
         onSuccess: (BookingResponse) -> Unit
     ) {
+        if (rideId <= 0L) {
+            _uiState.value = _uiState.value.copy(
+                errorMessage = "Invalid or missing ride selection. Please select an actual eligible ride."
+            )
+            return
+        }
         if (_uiState.value.isCreatingBooking) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -586,15 +569,316 @@ class PassengerViewModel(
     fun loadBookings() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingBookings = true)
+            val reqsRes = safeApiCall { passengerApi.getRideRequests(page = 0, size = 30) }
             when (val res = safeApiCall { passengerApi.getBookings(page = 0, size = 50) }) {
                 is ApiResult.Success -> _uiState.value = _uiState.value.copy(
                     isLoadingBookings = false,
-                    bookings = res.data.content
+                    bookings = res.data.content,
+                    rideRequests = (reqsRes as? ApiResult.Success)?.data?.content ?: _uiState.value.rideRequests
                 )
                 is ApiResult.Error -> _uiState.value = _uiState.value.copy(
                     isLoadingBookings = false,
+                    rideRequests = (reqsRes as? ApiResult.Success)?.data?.content ?: _uiState.value.rideRequests,
                     errorMessage = res.message
                 )
+            }
+        }
+    }
+
+    fun setPendingRideRequestForPayment(request: RideRequestResponse) {
+        val currentPaymentMatches = _uiState.value.initiatedPayment?.rideRequestId == request.rideRequestId
+        _uiState.value = _uiState.value.copy(
+            activeRideRequest = request,
+            pendingBooking = null,
+            confirmedBooking = null,
+            initiatedPayment = if (currentPaymentMatches) _uiState.value.initiatedPayment else null,
+            paymentFailureReason = null,
+            errorMessage = null
+        )
+    }
+
+    fun createRideRequest(
+        airport: Airport,
+        terminal: String,
+        pillar: String? = null,
+        destination: Destination,
+        preferences: RidePreferences,
+        sharingPassengerCount: Int? = null,
+        idempotencyKey: String,
+        onSuccess: (RideRequestResponse) -> Unit
+    ) {
+        if (_uiState.value.isCreatingBooking) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isCreatingBooking = true,
+                errorMessage = null,
+                paymentFailureReason = null,
+                pendingBooking = null,
+                confirmedBooking = null,
+                initiatedPayment = null
+            )
+            val resolvedPreferred = resolvePreferredDepartureInstant(preferences)
+            val minFuture = Instant.now().plus(15, ChronoUnit.MINUTES)
+            val effectiveDeparture = if (resolvedPreferred.isAfter(minFuture)) resolvedPreferred else minFuture
+
+            val luggageBags = when (preferences.luggage) {
+                LuggageOption.HANDBAG_ONLY -> 0
+                LuggageOption.ONE_TROLLEY -> 1
+                LuggageOption.TWO_OR_MORE -> 2
+            }
+            val sharingCount = if (preferences.rideType == RideOptionType.SOLO_RIDE) {
+                1
+            } else {
+                (sharingPassengerCount ?: if (preferences.passengerCount >= 3) 3 else 2).coerceIn(2, 3)
+            }
+            val req = CreateRideRequestPayload(
+                sourceAirportCode = airport.code,
+                sourceAirportName = airport.name,
+                pickupTerminal = terminal,
+                pickupPillar = pillar?.takeIf { it.isNotBlank() },
+                destinationName = destination.name,
+                destinationLocality = destination.locality,
+                estimatedDistanceKm = destination.distanceKm.coerceAtLeast(1.0),
+                estimatedDurationMinutes = destination.estimatedDurationMinutes.coerceAtLeast(5),
+                departureTime = effectiveDeparture.toString(),
+                rideOptionType = preferences.rideType.name,
+                requestedSeats = preferences.passengerCount.coerceIn(1, 7),
+                sharingPassengerCount = sharingCount,
+                requiredLuggageBags = luggageBags,
+                idempotencyKey = idempotencyKey
+            )
+            when (val res = safeApiCall { passengerApi.createRideRequest(req) }) {
+                is ApiResult.Success -> {
+                    val created = res.data
+                    _uiState.value = _uiState.value.copy(
+                        isCreatingBooking = false,
+                        activeRideRequest = created
+                    )
+                    loadBookings()
+                    onSuccess(created)
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isCreatingBooking = false,
+                        errorMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun initiateRideRequestAdvanceOrder(
+        requestId: Long,
+        paymentIdempotencyKey: String = "pay-req-$requestId"
+    ) {
+        if (_uiState.value.isInitiatingPayment || _uiState.value.isVerifyingPayment) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isInitiatingPayment = true,
+                errorMessage = null,
+                paymentFailureReason = null
+            )
+            val latestReq = when (val reqRes = safeApiCall { passengerApi.getRideRequest(requestId) }) {
+                is ApiResult.Success -> reqRes.data
+                is ApiResult.Error -> _uiState.value.activeRideRequest
+            }
+            if (latestReq != null && (latestReq.advancePaid || latestReq.status != "DRIVER_ALLOCATION_PENDING")) {
+                _uiState.value = _uiState.value.copy(
+                    isInitiatingPayment = false,
+                    activeRideRequest = latestReq,
+                    paymentFailureReason = if (!latestReq.advancePaid) latestReq.cancellationReason ?: "Request is ${latestReq.status}." else null
+                )
+                loadBookings()
+                return@launch
+            }
+            when (val initRes = safeApiCall {
+                passengerApi.initiateRideRequestAdvancePayment(
+                    requestId,
+                    InitiateRideRequestPaymentPayload(paymentIdempotencyKey)
+                )
+            }) {
+                is ApiResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isInitiatingPayment = false,
+                        activeRideRequest = latestReq ?: _uiState.value.activeRideRequest,
+                        initiatedPayment = initRes.data
+                    )
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isInitiatingPayment = false,
+                        paymentFailureReason = initRes.message,
+                        errorMessage = initRes.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun verifyRideRequestAdvancePayment(
+        requestId: Long,
+        paymentIdempotencyKey: String = "pay-req-$requestId",
+        onAdvancePaid: (RideRequestResponse) -> Unit
+    ) {
+        if (_uiState.value.isVerifyingPayment || _uiState.value.isInitiatingPayment) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isVerifyingPayment = true,
+                errorMessage = null,
+                paymentFailureReason = null
+            )
+            var orderPayment = _uiState.value.initiatedPayment?.takeIf {
+                it.rideRequestId == requestId && it.status == "INITIATED" && !it.gatewayOrderId.isNullOrBlank()
+            }
+            if (orderPayment == null) {
+                when (val initRes = safeApiCall {
+                    passengerApi.initiateRideRequestAdvancePayment(
+                        requestId,
+                        InitiateRideRequestPaymentPayload(paymentIdempotencyKey)
+                    )
+                }) {
+                    is ApiResult.Success -> {
+                        orderPayment = initRes.data
+                        _uiState.value = _uiState.value.copy(initiatedPayment = orderPayment)
+                    }
+                    is ApiResult.Error -> {
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            paymentFailureReason = initRes.message,
+                            errorMessage = initRes.message
+                        )
+                        return@launch
+                    }
+                }
+            }
+            val gatewayOrderId = orderPayment.gatewayOrderId.orEmpty()
+            val sandboxPaymentId = "pay_sbx_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val signature = SandboxPaymentHelper.computePaymentSignature(gatewayOrderId, sandboxPaymentId)
+
+            val verifyRes = safeApiCall {
+                passengerApi.verifyPayment(
+                    VerifyPaymentRequest(
+                        transactionReference = orderPayment.transactionReference,
+                        gatewayOrderId = gatewayOrderId,
+                        gatewayPaymentId = sandboxPaymentId,
+                        gatewaySignature = signature
+                    )
+                )
+            }
+            when (verifyRes) {
+                is ApiResult.Success -> {
+                    val payment = verifyRes.data
+                    val reqRes = safeApiCall { passengerApi.getRideRequest(requestId) }
+                    val refreshed = (reqRes as? ApiResult.Success)?.data
+                    if (payment.status == "CAPTURED" && refreshed != null && refreshed.advancePaid) {
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            activeRideRequest = refreshed,
+                            initiatedPayment = payment,
+                            lastPayment = payment
+                        )
+                        loadBookings()
+                        onAdvancePaid(refreshed)
+                    } else {
+                        val msg = (reqRes as? ApiResult.Error)?.message ?: "Unable to verify ride request advance state."
+                        _uiState.value = _uiState.value.copy(
+                            isVerifyingPayment = false,
+                            activeRideRequest = refreshed ?: _uiState.value.activeRideRequest,
+                            initiatedPayment = payment,
+                            paymentFailureReason = msg,
+                            errorMessage = msg
+                        )
+                    }
+                }
+                is ApiResult.Error -> {
+                    val latest = (safeApiCall { passengerApi.getRideRequest(requestId) } as? ApiResult.Success)?.data
+                    _uiState.value = _uiState.value.copy(
+                        isVerifyingPayment = false,
+                        activeRideRequest = latest ?: _uiState.value.activeRideRequest,
+                        paymentFailureReason = verifyRes.message,
+                        errorMessage = "Payment verification failed: ${verifyRes.message}"
+                    )
+                    loadBookings()
+                }
+            }
+        }
+    }
+
+    fun refreshRideRequestStatus(requestId: Long) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingBookings = true)
+            when (val res = safeApiCall { passengerApi.getRideRequest(requestId) }) {
+                is ApiResult.Success -> {
+                    val updated = res.data
+                    val mergedList = _uiState.value.rideRequests.let { list ->
+                        if (list.any { it.rideRequestId == requestId }) {
+                            list.map { if (it.rideRequestId == requestId) updated else it }
+                        } else {
+                            listOf(updated) + list
+                        }
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingBookings = false,
+                        activeRideRequest = updated,
+                        rideRequests = mergedList
+                    )
+                    if (updated.status == "ASSIGNED") {
+                        loadBookings()
+                    }
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingBookings = false,
+                        errorMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelRideRequest(
+        requestId: Long,
+        reason: String,
+        onResult: (RideRequestCancellationResponse) -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingBookings = true, errorMessage = null)
+            val validReason = if (reason.trim().length >= 10) reason.trim() else "Passenger cancelled ride request before allocation."
+            when (val res = safeApiCall { passengerApi.cancelRideRequest(requestId, CancelBookingRequest(validReason)) }) {
+                is ApiResult.Success -> {
+                    val updatedRefunds = _uiState.value.refundsByRideRequestId.toMutableMap()
+                    updatedRefunds[requestId] = res.data.refund
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingBookings = false,
+                        activeRideRequest = if (_uiState.value.activeRideRequest?.rideRequestId == requestId) res.data.rideRequest else _uiState.value.activeRideRequest,
+                        selectedRefund = res.data.refund,
+                        refundsByRideRequestId = updatedRefunds
+                    )
+                    loadBookings()
+                    onResult(res.data)
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingBookings = false,
+                        errorMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadRefundForRideRequest(requestId: Long) {
+        viewModelScope.launch {
+            when (val res = safeApiCall { passengerApi.getRideRequestRefund(requestId) }) {
+                is ApiResult.Success -> {
+                    val updated = _uiState.value.refundsByRideRequestId.toMutableMap()
+                    updated[requestId] = res.data
+                    _uiState.value = _uiState.value.copy(
+                        selectedRefund = res.data,
+                        refundsByRideRequestId = updated
+                    )
+                }
+                is ApiResult.Error -> _uiState.value = _uiState.value.copy(errorMessage = res.message)
             }
         }
     }
@@ -651,6 +935,31 @@ class PassengerViewModel(
     }
 
     companion object {
+        fun resolvePreferredDepartureInstant(
+            preferences: RidePreferences,
+            zoneId: ZoneId = ZoneId.of("Asia/Kolkata")
+        ): Instant {
+            if (!preferences.customDepartureDate.isNullOrBlank() && !preferences.customDepartureTime.isNullOrBlank()) {
+                try {
+                    val d = java.time.LocalDate.parse(preferences.customDepartureDate.trim())
+                    val t = java.time.LocalTime.parse(preferences.customDepartureTime.trim())
+                    return java.time.ZonedDateTime.of(d, t, zoneId).toInstant()
+                } catch (_: Exception) {
+                    // Fall through to offset parsing
+                }
+            }
+            val timing = preferences.departureTiming
+            val offsetMinutes = when {
+                timing.contains("2 Hour", ignoreCase = true) -> 120L
+                timing.contains("90") -> 90L
+                timing.contains("60") -> 60L
+                timing.contains("30") -> 30L
+                timing.contains("15") -> 15L
+                else -> 15L
+            }
+            return Instant.now().plus(offsetMinutes, ChronoUnit.MINUTES)
+        }
+
         fun buildAuthoritativeFareEstimate(
             matchItem: RideMatchItemResponse,
             rideType: RideOptionType,
@@ -709,8 +1018,8 @@ fun BookingResponse.toDomainRideBooking(): RideBooking {
         else -> BookingStatus.PENDING_MATCH
     }
     val formattedDeparture = try {
-        DateTimeFormatter.ofPattern("dd MMM, HH:mm")
-            .withZone(ZoneId.systemDefault())
+        DateTimeFormatter.ofPattern("dd MMM, HH:mm 'IST'")
+            .withZone(ZoneId.of("Asia/Kolkata"))
             .format(Instant.parse(departureTime))
     } catch (_: Exception) {
         departureTime

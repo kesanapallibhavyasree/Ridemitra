@@ -218,3 +218,37 @@ data class DriverBookingSummaryResponse(
     val cancellationReason: String? = null,
     val createdAt: String? = null
 )
+
+data class RejectRideRequestPayload(
+    val reason: String? = null
+)
+
+data class DriverAvailableRequestResponse(
+    val rideRequestId: Long,
+    val requestReference: String,
+    val passengerName: String,
+    val sourceAirportCode: String,
+    val sourceAirportName: String? = null,
+    val pickupTerminal: String,
+    val pickupPillar: String? = null,
+    val destinationName: String,
+    val destinationLocality: String,
+    val estimatedDistanceKm: Double? = null,
+    val estimatedDurationMinutes: Int? = null,
+    val departureTime: String,
+    val rideOptionType: String,
+    val requestedSeats: Int,
+    val sharingPassengerCount: Int = 1,
+    val requiredLuggageBags: Int,
+    val estimatedTotalFare: Double,
+    val advanceAmount: Double,
+    val remainingAmount: Double,
+    val driverEstimatedPayout: Double,
+    val status: String,
+    val advancePaid: Boolean = false,
+    val allocationExpiresAt: String? = null,
+    val matchScore: Double = 0.0,
+    val matchQualityLabel: String? = null,
+    val matchReasons: List<String> = emptyList(),
+    val createdAt: String? = null
+)

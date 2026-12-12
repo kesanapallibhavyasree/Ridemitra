@@ -17,9 +17,12 @@ public interface RefundRepository extends BaseRepository<Refund, Long> {
 
     @Query("""
             SELECT rf FROM Refund rf
-            JOIN FETCH rf.booking b
-            JOIN FETCH b.passengerProfile pp
-            JOIN FETCH pp.user pu
+            LEFT JOIN FETCH rf.booking b
+            LEFT JOIN FETCH b.passengerProfile pp
+            LEFT JOIN FETCH pp.user pu
+            LEFT JOIN FETCH rf.rideRequest rr
+            LEFT JOIN FETCH rr.passengerProfile rpp
+            LEFT JOIN FETCH rpp.user rpu
             LEFT JOIN FETCH rf.payment p
             WHERE rf.id = :refundId
             """)
@@ -27,18 +30,31 @@ public interface RefundRepository extends BaseRepository<Refund, Long> {
 
     @Query("""
             SELECT rf FROM Refund rf
-            JOIN FETCH rf.booking b
+            LEFT JOIN FETCH rf.booking b
+            LEFT JOIN FETCH rf.rideRequest rr
             LEFT JOIN FETCH rf.payment p
             WHERE b.id = :bookingId
             """)
     Optional<Refund> findByBookingIdWithDetails(@Param("bookingId") Long bookingId);
 
+    @Query("""
+            SELECT rf FROM Refund rf
+            LEFT JOIN FETCH rf.booking b
+            LEFT JOIN FETCH rf.rideRequest rr
+            LEFT JOIN FETCH rf.payment p
+            WHERE rr.id = :rideRequestId
+            """)
+    Optional<Refund> findByRideRequestIdWithDetails(@Param("rideRequestId") Long rideRequestId);
+
     boolean existsByBookingId(Long bookingId);
+
+    boolean existsByRideRequestId(Long rideRequestId);
 
     @Query(
             value = """
                     SELECT rf FROM Refund rf
-                    JOIN FETCH rf.booking b
+                    LEFT JOIN FETCH rf.booking b
+                    LEFT JOIN FETCH rf.rideRequest rr
                     LEFT JOIN FETCH rf.payment p
                     WHERE (:status IS NULL OR rf.status = :status)
                     """,

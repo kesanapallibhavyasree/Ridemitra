@@ -23,14 +23,43 @@ public record RefundResponse(
         String failureReason,
         int retryCount,
         Instant processedAt,
-        Instant createdAt
+        Instant createdAt,
+        Long rideRequestId
 ) {
+    public RefundResponse(
+            Long refundId,
+            String refundReference,
+            Long bookingId,
+            String bookingReference,
+            Long paymentId,
+            BigDecimal refundAmount,
+            BigDecimal refundPercentage,
+            RefundStatus status,
+            String gatewayRefundId,
+            String reason,
+            String failureReason,
+            int retryCount,
+            Instant processedAt,
+            Instant createdAt
+    ) {
+        this(
+                refundId, refundReference, bookingId, bookingReference, paymentId,
+                refundAmount, refundPercentage, status, gatewayRefundId,
+                reason, failureReason, retryCount, processedAt, createdAt, null
+        );
+    }
+
     public static RefundResponse from(Refund refund) {
+        Long bId = refund.getBooking() != null ? refund.getBooking().getId() : null;
+        Long rId = refund.getRideRequest() != null ? refund.getRideRequest().getId() : null;
+        String ref = refund.getBooking() != null
+                ? refund.getBooking().getBookingReference()
+                : (refund.getRideRequest() != null ? refund.getRideRequest().getRequestReference() : null);
         return new RefundResponse(
                 refund.getId(),
                 refund.getRefundReference(),
-                refund.getBooking().getId(),
-                refund.getBooking().getBookingReference(),
+                bId,
+                ref,
                 refund.getPayment() != null ? refund.getPayment().getId() : null,
                 refund.getRefundAmount(),
                 refund.getRefundPercentage(),
@@ -40,7 +69,8 @@ public record RefundResponse(
                 refund.getFailureReason(),
                 refund.getRetryCount(),
                 refund.getProcessedAt(),
-                refund.getCreatedAt()
+                refund.getCreatedAt(),
+                rId
         );
     }
 }

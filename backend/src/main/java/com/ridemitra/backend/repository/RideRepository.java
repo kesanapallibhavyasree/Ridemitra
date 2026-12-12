@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -154,6 +155,16 @@ public interface RideRepository extends BaseRepository<Ride, Long> {
             JOIN FETCH d.user u
             JOIN FETCH r.vehicle v
             WHERE r.status = :requiredStatus
+            ORDER BY r.departureTime ASC, r.id ASC
+            """)
+    List<Ride> findAllByStatusWithDetails(@Param("requiredStatus") RideStatus requiredStatus);
+
+    @Query("""
+            SELECT r FROM Ride r
+            JOIN FETCH r.driverProfile d
+            JOIN FETCH d.user u
+            JOIN FETCH r.vehicle v
+            WHERE r.status = :requiredStatus
               AND r.sourceAirportCode = :airportCode
               AND r.availableSeats >= :minSeats
               AND r.availableLuggageBags >= :minLuggageBags
@@ -179,5 +190,19 @@ public interface RideRepository extends BaseRepository<Ride, Long> {
             @Param("activeUserStatus") UserStatus activeUserStatus,
             @Param("approvedDriverStatus") DriverVerificationStatus approvedDriverStatus,
             @Param("referenceDate") LocalDate referenceDate
+    );
+
+    @Query("""
+            SELECT r FROM Ride r
+            JOIN FETCH r.driverProfile d
+            JOIN FETCH d.user u
+            JOIN FETCH r.vehicle v
+            WHERE d.id = :driverProfileId
+              AND r.status IN :statuses
+            ORDER BY r.departureTime ASC
+            """)
+    List<Ride> findAllByDriverProfileIdAndStatusIn(
+            @Param("driverProfileId") Long driverProfileId,
+            @Param("statuses") Collection<RideStatus> statuses
     );
 }

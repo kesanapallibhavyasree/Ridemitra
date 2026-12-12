@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridemitra.app.data.remote.dto.DriverAvailableRequestResponse
 import com.ridemitra.app.data.remote.dto.DriverBookingSummaryResponse
 import com.ridemitra.app.data.remote.dto.DriverRideResponse
 import com.ridemitra.app.domain.model.FareEstimate
@@ -82,6 +83,9 @@ fun DriverScheduledRidesScreen(
     rides: List<DriverRideResponse>,
     rideBookingsMap: Map<Long, List<DriverBookingSummaryResponse>>,
     allBookings: List<DriverBookingSummaryResponse> = emptyList(),
+    availableRideRequests: List<DriverAvailableRequestResponse> = emptyList(),
+    processingRequestId: Long? = null,
+    initialSectionTab: Int = 0,
     isEligibleForBookings: Boolean,
     isLoading: Boolean,
     isPublishing: Boolean,
@@ -104,12 +108,14 @@ fun DriverScheduledRidesScreen(
     onStartRide: (Long) -> Unit,
     onCompleteRide: (Long) -> Unit,
     onCancelRide: (Long, String) -> Unit,
+    onAcceptRideRequest: (Long) -> Unit = {},
+    onRejectRideRequest: (Long, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var showPublishDialog by remember { mutableStateOf(false) }
     var cancelTargetRideId by remember { mutableStateOf<Long?>(null) }
     var cancelReason by remember { mutableStateOf("") }
-    var selectedSectionTab by remember { mutableStateOf(0) } // 0 = My Rides, 1 = Booking Management
+    var selectedSectionTab by remember(initialSectionTab) { mutableStateOf(initialSectionTab) } // 0 = My Rides, 1 = Bookings, 2 = Ride Requests
     var bookingStatusFilter by remember { mutableStateOf("ALL") }
 
     Column(
@@ -118,8 +124,8 @@ fun DriverScheduledRidesScreen(
             .background(BackgroundLight)
     ) {
         RideMitraHeader(
-            title = "Rides & Booking Management",
-            subtitle = "${rides.size} ride(s) • ${allBookings.size} booking(s) synced",
+            title = "Rides, Bookings & Requests",
+            subtitle = "${rides.size} ride(s) • ${allBookings.size} booking(s) • ${availableRideRequests.size} request(s)",
             actions = {
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PrimaryNavy)
@@ -131,7 +137,7 @@ fun DriverScheduledRidesScreen(
             Tab(
                 selected = selectedSectionTab == 0,
                 onClick = { selectedSectionTab = 0 },
-                text = { Text("My Rides (${rides.size})", fontWeight = FontWeight.SemiBold) }
+                text = { Text("My Rides (${rides.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
             )
             Tab(
                 selected = selectedSectionTab == 1,
@@ -139,8 +145,154 @@ fun DriverScheduledRidesScreen(
                     selectedSectionTab = 1
                     onRefresh()
                 },
-                text = { Text("Bookings (${allBookings.size})", fontWeight = FontWeight.SemiBold) }
+                text = { Text("Bookings (${allBookings.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
             )
+            Tab(
+                selected = selectedSectionTab == 2,
+                onClick = {
+                    selectedSectionTab = 2
+                    onRefresh()
+                },
+                text = { Text("Ride Requests (${availableRideRequests.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+            )
+        }
+
+        if (selectedSectionTab == 2) {
+            if (!isEligibleForBookings) {
+                RideMitraCard(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    backgroundColor = Color(0xFFFEF2F2),
+                    borderColor = Color(0xFFFECACA),
+                    elevation = 1.dp
+                ) {
+                    Text(
+                        text = "Dispatch Ineligible: Admin approval and valid non-expired licence & vehicle documents are required before accepting passenger ride requests.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = ErrorRed, fontWeight = FontWeight.Medium)
+                    )
+                }
+            }
+            if (isLoading && availableRideRequests.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PrimaryNavy)
+                }
+            } else if (availableRideRequests.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "No open passenger ride requests right now.",
+                            style = MaterialTheme.typography.titleSmall.copy(color = PrimaryNavy, fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Eligible advance-paid passenger airport requests matching your vehicle capacity will appear here.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(availableRideRequests, key = { it.rideRequestId }) { req ->
+                        val depIst = try {
+                            DateTimeFormatter.ofPattern("dd MMM, hh:mm a 'IST'")
+                                .withZone(ZoneId.of("Asia/Kolkata"))
+                                .format(Instant.parse(req.departureTime))
+                        } catch (_: Exception) {
+                            req.departureTime
+                        }
+                        val isBusy = processingRequestId == req.rideRequestId
+                        RideMitraCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            borderColor = RoyalBlue.copy(alpha = 0.4f),
+                            elevation = 3.dp
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${req.requestReference} • ${req.rideOptionType}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = RoyalBlue, fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "${req.sourceAirportCode} (${req.pickupTerminal}${req.pickupPillar?.let { " • $it" } ?: ""}) → ${req.destinationName}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
+                                        )
+                                        Text(
+                                            text = "${req.destinationLocality} • Departure: $depIst",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                        )
+                                    }
+                                    StatusBadge(
+                                        text = "${req.matchQualityLabel ?: "ELIGIBLE"} (${req.matchScore.toInt()}%)",
+                                        variant = BadgeVariant.TEAL
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = BorderLight)
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Text(
+                                    text = "Passenger: ${req.passengerName} • ${req.requestedSeats} seat(s) • ${req.requiredLuggageBags} bag(s)",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = PrimaryNavy, fontWeight = FontWeight.Medium)
+                                )
+                                Text(
+                                    text = "Est. Fare: ${FareEstimate.formatCurrency(req.estimatedTotalFare)} • Payout: ${FareEstimate.formatCurrency(req.driverEstimatedPayout)} • 10% Advance: ${if (req.advancePaid) "PAID" else "PENDING"}",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "Status: ${req.status} • Remaining 90%: ${FareEstimate.formatCurrency(req.remainingAmount)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onRejectRideRequest(req.rideRequestId, "Unavailable for requested schedule.") },
+                                        enabled = !isBusy && processingRequestId == null,
+                                        modifier = Modifier.weight(0.8f)
+                                    ) {
+                                        Text("Reject", color = ErrorRed)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onAcceptRideRequest(req.rideRequestId)
+                                            selectedSectionTab = 1
+                                        },
+                                        enabled = isEligibleForBookings && req.advancePaid && !isBusy && processingRequestId == null,
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                        modifier = Modifier.weight(1.2f)
+                                    ) {
+                                        if (isBusy) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                modifier = Modifier.height(16.dp).width(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Text("Accept Request", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+            return
         }
 
         if (selectedSectionTab == 1) {
@@ -196,8 +348,8 @@ fun DriverScheduledRidesScreen(
                 ) {
                     items(filteredBookings, key = { it.bookingId }) { bk ->
                         val depFormatted = try {
-                            DateTimeFormatter.ofPattern("dd MMM, hh:mm a")
-                                .withZone(ZoneId.systemDefault())
+                            DateTimeFormatter.ofPattern("dd MMM, hh:mm a 'IST'")
+                                .withZone(ZoneId.of("Asia/Kolkata"))
                                 .format(Instant.parse(bk.departureTime))
                         } catch (_: Exception) {
                             bk.departureTime

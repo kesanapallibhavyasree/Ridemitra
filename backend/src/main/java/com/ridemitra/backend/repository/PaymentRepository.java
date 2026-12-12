@@ -19,10 +19,13 @@ public interface PaymentRepository extends BaseRepository<Payment, Long> {
 
     @Query("""
             SELECT p FROM Payment p
-            JOIN FETCH p.booking b
-            JOIN FETCH b.ride r
-            JOIN FETCH b.passengerProfile pp
-            JOIN FETCH pp.user pu
+            LEFT JOIN FETCH p.booking b
+            LEFT JOIN FETCH b.ride r
+            LEFT JOIN FETCH b.passengerProfile pp
+            LEFT JOIN FETCH pp.user pu
+            LEFT JOIN FETCH p.rideRequest rr
+            LEFT JOIN FETCH rr.passengerProfile rpp
+            LEFT JOIN FETCH rpp.user rpu
             WHERE p.transactionReference = :txRef
             """)
     Optional<Payment> findByTransactionReferenceWithBooking(@Param("txRef") String transactionReference);
@@ -35,8 +38,16 @@ public interface PaymentRepository extends BaseRepository<Payment, Long> {
 
     List<Payment> findAllByBookingIdOrderByCreatedAtAsc(Long bookingId);
 
+    List<Payment> findAllByRideRequestIdOrderByCreatedAtAsc(Long rideRequestId);
+
     Optional<Payment> findFirstByBookingIdAndPaymentTypeAndStatus(
             Long bookingId,
+            PaymentType paymentType,
+            PaymentStatus status
+    );
+
+    Optional<Payment> findFirstByRideRequestIdAndPaymentTypeAndStatus(
+            Long rideRequestId,
             PaymentType paymentType,
             PaymentStatus status
     );
@@ -46,10 +57,16 @@ public interface PaymentRepository extends BaseRepository<Payment, Long> {
             PaymentStatus status
     );
 
+    Optional<Payment> findFirstByRideRequestIdAndStatusOrderByPaidAtDesc(
+            Long rideRequestId,
+            PaymentStatus status
+    );
+
     @Query(
             value = """
                     SELECT p FROM Payment p
-                    JOIN FETCH p.booking b
+                    LEFT JOIN FETCH p.booking b
+                    LEFT JOIN FETCH p.rideRequest rr
                     WHERE (:status IS NULL OR p.status = :status)
                     """,
             countQuery = """

@@ -3,6 +3,7 @@ package com.ridemitra.app.data.remote.api
 import com.ridemitra.app.data.remote.dto.CancelRideRequest
 import com.ridemitra.app.data.remote.dto.CreateRideRequest
 import com.ridemitra.app.data.remote.dto.DriverAvailabilityRequest
+import com.ridemitra.app.data.remote.dto.DriverAvailableRequestResponse
 import com.ridemitra.app.data.remote.dto.DriverBookingSummaryResponse
 import com.ridemitra.app.data.remote.dto.DriverLicenseRequest
 import com.ridemitra.app.data.remote.dto.DriverLicenseResponse
@@ -10,6 +11,7 @@ import com.ridemitra.app.data.remote.dto.DriverProfileResponse
 import com.ridemitra.app.data.remote.dto.DriverRideResponse
 import com.ridemitra.app.data.remote.dto.DriverVerificationStatusResponse
 import com.ridemitra.app.data.remote.dto.PagedResponse
+import com.ridemitra.app.data.remote.dto.RejectRideRequestPayload
 import com.ridemitra.app.data.remote.dto.UpdateDriverProfileRequest
 import com.ridemitra.app.data.remote.dto.UpdateRideSeatsRequest
 import com.ridemitra.app.data.remote.dto.UpdateRideStatusRequest
@@ -100,4 +102,16 @@ interface DriverApi {
         @Query("page") page: Int = 0,
         @Query("size") size: Int = 20
     ): PagedResponse<DriverBookingSummaryResponse>
+
+    @GET("api/driver/ride-requests")
+    suspend fun getAvailableRideRequests(): List<DriverAvailableRequestResponse>
+
+    @POST("api/driver/ride-requests/{requestId}/accept")
+    suspend fun acceptRideRequest(@Path("requestId") requestId: Long): DriverBookingSummaryResponse
+
+    @POST("api/driver/ride-requests/{requestId}/reject")
+    suspend fun rejectRideRequest(
+        @Path("requestId") requestId: Long,
+        @Body payload: RejectRideRequestPayload? = null
+    ): Map<String, String>
 }

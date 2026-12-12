@@ -32,7 +32,8 @@ import java.time.Instant;
         name = "refunds",
         uniqueConstraints = {
                 @UniqueConstraint(name = "uk_refunds_reference", columnNames = "refund_reference"),
-                @UniqueConstraint(name = "uk_refunds_booking_id", columnNames = "booking_id")
+                @UniqueConstraint(name = "uk_refunds_booking_id", columnNames = "booking_id"),
+                @UniqueConstraint(name = "uk_refunds_ride_request_id", columnNames = "ride_request_id")
         },
         indexes = {
                 @Index(name = "idx_refunds_status", columnList = "status")
@@ -49,14 +50,19 @@ public class Refund extends BaseEntity {
     @Column(name = "refund_reference", nullable = false, length = 64)
     private String refundReference;
 
-    @NotNull
-    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "booking_id",
-            nullable = false,
             foreignKey = @ForeignKey(name = "fk_refund_booking")
     )
     private Booking booking;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "ride_request_id",
+            foreignKey = @ForeignKey(name = "fk_refund_ride_request")
+    )
+    private RideRequest rideRequest;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
@@ -120,6 +126,26 @@ public class Refund extends BaseEntity {
         this.reason = reason;
     }
 
+    public static Refund forRideRequest(
+            String refundReference,
+            RideRequest rideRequest,
+            Payment payment,
+            BigDecimal refundAmount,
+            BigDecimal refundPercentage,
+            RefundStatus status,
+            String reason
+    ) {
+        Refund refund = new Refund();
+        refund.refundReference = refundReference;
+        refund.rideRequest = rideRequest;
+        refund.payment = payment;
+        refund.refundAmount = refundAmount;
+        refund.refundPercentage = refundPercentage;
+        refund.status = status;
+        refund.reason = reason;
+        return refund;
+    }
+
     public void markProcessed(String gatewayRefundId, Instant processedAt) {
         if (status == RefundStatus.PROCESSED) {
             return;
@@ -152,6 +178,10 @@ public class Refund extends BaseEntity {
 
     public Booking getBooking() {
         return booking;
+    }
+
+    public RideRequest getRideRequest() {
+        return rideRequest;
     }
 
     public Payment getPayment() {

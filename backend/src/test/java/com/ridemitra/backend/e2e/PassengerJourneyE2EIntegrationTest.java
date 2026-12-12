@@ -1,10 +1,12 @@
 package com.ridemitra.backend.e2e;
 
+import com.ridemitra.backend.dto.RideMatchRequest;
 import com.ridemitra.backend.entity.Booking;
 import com.ridemitra.backend.entity.DriverProfile;
 import com.ridemitra.backend.entity.Ride;
 import com.ridemitra.backend.entity.User;
 import com.ridemitra.backend.entity.Vehicle;
+import com.ridemitra.backend.entity.enums.RideOptionType;
 import com.ridemitra.backend.entity.enums.RideStatus;
 import com.ridemitra.backend.entity.enums.UserRole;
 import com.ridemitra.backend.entity.enums.UserStatus;
@@ -16,10 +18,13 @@ import com.ridemitra.backend.repository.PaymentRepository;
 import com.ridemitra.backend.repository.RefreshTokenRepository;
 import com.ridemitra.backend.repository.RefundRepository;
 import com.ridemitra.backend.repository.RideRepository;
+import com.ridemitra.backend.repository.RideRequestRejectionRepository;
+import com.ridemitra.backend.repository.RideRequestRepository;
 import com.ridemitra.backend.repository.UserRepository;
 import com.ridemitra.backend.repository.VehicleRepository;
 import com.ridemitra.backend.service.BookingService;
 import com.ridemitra.backend.service.JwtService;
+import com.ridemitra.backend.service.RideMatchingService;
 import com.ridemitra.backend.service.SandboxPaymentGatewayClient;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +45,12 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -88,6 +99,12 @@ class PassengerJourneyE2EIntegrationTest {
     private RefundRepository refundRepository;
 
     @Autowired
+    private RideRequestRepository rideRequestRepository;
+
+    @Autowired
+    private RideRequestRejectionRepository rideRequestRejectionRepository;
+
+    @Autowired
     private RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
@@ -95,6 +112,9 @@ class PassengerJourneyE2EIntegrationTest {
 
     @Autowired
     private BookingService bookingService;
+
+    @Autowired
+    private RideMatchingService rideMatchingService;
 
     @Value("${app.payment.sandbox.hmac-secret:ridemitra-sandbox-hmac-dev-key}")
     private String sandboxSecret;
@@ -108,8 +128,10 @@ class PassengerJourneyE2EIntegrationTest {
                 .apply(springSecurity())
                 .build();
 
+        rideRequestRejectionRepository.deleteAll();
         refundRepository.deleteAll();
         paymentRepository.deleteAll();
+        rideRequestRepository.deleteAll();
         bookingRepository.deleteAll();
         rideRepository.deleteAll();
         vehicleRepository.deleteAll();
@@ -780,6 +802,258 @@ class PassengerJourneyE2EIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].bookingReference").value(bookingRef))
                 .andExpect(jsonPath("$.content[0].status").value("CANCELLED"));
+    }
+
+    @Test
+    void excludesUnapprovedDriversPastAndCancelledRidesReturnsNoMatchReasonsAndRecordsDiagnostics() throws Exception {
+        String pToken = registerPassengerAndGetToken("p.filters@test.com", "+919800005001");
+
+        // Unapproved driver ride to Whitefield, BLR
+        User pendingDriver = userRepository.save(new User(
+                "Pending Driver", "drv.pend@test.com", "+919800005002", "hash", UserRole.DRIVER, UserStatus.ACTIVE
+        ));
+        DriverProfile pendingDp = new DriverProfile(pendingDriver, "KA0120200011111", LocalDate.now().plusYears(3));
+        pendingDp = driverProfileRepository.save(pendingDp);
+        Vehicle pendingVeh = vehicleRepository.save(new Vehicle(
+                pendingDp, "KA01PEN001", "Toyota", "Etios", 2023, VehicleCategory.SEDAN,
+                4, 3, "RC-P1", "INS-P1", LocalDate.now().plusMonths(6), LocalDate.now().plusMonths(6)
+        ));
+        rideRepository.save(new Ride(
+                pendingDp, pendingVeh, "BLR", "KIA Bengaluru", "Terminal 2", "Pillar 5",
+                "Whitefield, Bengaluru", "Whitefield", Instant.now().plus(3, ChronoUnit.HOURS),
+                3, 3, new BigDecimal("500.00"), "Unapproved driver ride"
+        ));
+
+        // Approved driver with PAST and CANCELLED rides to Whitefield
+        User pastDriver = userRepository.save(new User(
+                "Approved Driver", "drv.app@test.com", "+919800005003", "hash", UserRole.DRIVER, UserStatus.ACTIVE
+        ));
+        DriverProfile appDp = new DriverProfile(pastDriver, "KA0120200022222", LocalDate.now().plusYears(3));
+        appDp.approve("Verified", Instant.now());
+        appDp = driverProfileRepository.save(appDp);
+        Vehicle appVeh = vehicleRepository.save(new Vehicle(
+                appDp, "KA01APP002", "Maruti", "Ciaz", 2023, VehicleCategory.SEDAN,
+                4, 3, "RC-A1", "INS-A1", LocalDate.now().plusMonths(6), LocalDate.now().plusMonths(6)
+        ));
+        rideRepository.save(new Ride(
+                appDp, appVeh, "BLR", "KIA Bengaluru", "Terminal 2", "Pillar 5",
+                "Whitefield", "Bengaluru", Instant.now().minus(2, ChronoUnit.HOURS),
+                3, 3, new BigDecimal("480.00"), "Past ride"
+        ));
+        Ride cancelledRide = rideRepository.save(new Ride(
+                appDp, appVeh, "BLR", "KIA Bengaluru", "Terminal 2", "Pillar 5",
+                "Whitefield", "Bengaluru", Instant.now().plus(3, ChronoUnit.HOURS),
+                3, 3, new BigDecimal("480.00"), "Cancelled ride"
+        ));
+        cancelledRide.cancelRide("Driver emergency", Instant.now());
+        rideRepository.save(cancelledRide);
+
+        String prefTime = Instant.now().plus(3, ChronoUnit.HOURS).toString();
+        String matchJson = """
+                {
+                  "sourceAirportCode": "BLR",
+                  "preferredTerminal": "Terminal 2",
+                  "destinationName": "White Field",
+                  "destinationLocality": "Bengaluru",
+                  "preferredDepartureTime": "%s",
+                  "maxEarlyMinutes": 20,
+                  "maxWaitingMinutes": 60,
+                  "requestedSeats": 1,
+                  "requiredLuggageBags": 1,
+                  "rideOptionType": "SHARED_POOL",
+                  "includeAlternatives": false
+                }
+                """.formatted(prefTime);
+
+        MvcResult res = mockMvc.perform(post("/api/passenger/matches")
+                        .header("Authorization", "Bearer " + pToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(matchJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.exactMatchCount").value(0))
+                .andExpect(jsonPath("$.alternativeCount").value(0))
+                .andExpect(jsonPath("$.matches").isEmpty())
+                .andExpect(jsonPath("$.noMatchReasons").isArray())
+                .andReturn();
+
+        String body = res.getResponse().getContentAsString();
+        assertTrue(body.contains("Driver verification unavailable"));
+        assertTrue(!body.contains("totalScheduledRidesExamined")); // Diagnostics must never leak to passenger HTTP response
+
+        var eval = rideMatchingService.evaluateMatchesWithDiagnostics(
+                "p.filters@test.com",
+                new RideMatchRequest(
+                        "BLR", "Terminal 2", null, null, null,
+                        "White Field", "Bengaluru", null, null, Instant.parse(prefTime),
+                        20, 60, 15.0, 1, 1, RideOptionType.SHARED_POOL,
+                        null, false, null, false, 15
+                )
+        );
+        assertTrue(eval.diagnostics().totalScheduledRidesExamined() >= 2);
+        assertEquals(0, eval.diagnostics().eligibleRidesReturned());
+        assertEquals(1, eval.diagnostics().rejectedDriverEligibility());
+    }
+
+    @Test
+    void concurrentLastSeatBookingPreventsOverbookingAndInvalidRideIdsRejectedSafely() throws Exception {
+        String p1Token = registerPassengerAndGetToken("p.race1@test.com", "+919800006001");
+        String p2Token = registerPassengerAndGetToken("p.race2@test.com", "+919800006002");
+
+        // Reserve 2 of 3 seats first so only 1 seat remains on eligibleRide
+        mockMvc.perform(post("/api/passenger/bookings")
+                        .header("Authorization", "Bearer " + p1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rideId": %d,
+                                  "requestedSeats": 2,
+                                  "luggageBagsBooked": 1,
+                                  "rideOptionType": "SHARED_POOL",
+                                  "idempotencyKey": "race-setup-2seats"
+                                }
+                                """.formatted(eligibleRide.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.seatsBooked").value(2));
+
+        // Now two concurrent passengers request the single remaining seat
+        String p3Token = registerPassengerAndGetToken("p.race3@test.com", "+919800006003");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+
+        Future<Integer> f1 = pool.submit(() -> {
+            ready.countDown();
+            go.await(5, TimeUnit.SECONDS);
+            return mockMvc.perform(post("/api/passenger/bookings")
+                            .header("Authorization", "Bearer " + p2Token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "rideId": %d,
+                                      "requestedSeats": 1,
+                                      "luggageBagsBooked": 1,
+                                      "rideOptionType": "SHARED_POOL",
+                                      "idempotencyKey": "race-last-p2"
+                                    }
+                                    """.formatted(eligibleRide.getId())))
+                    .andReturn().getResponse().getStatus();
+        });
+
+        Future<Integer> f2 = pool.submit(() -> {
+            ready.countDown();
+            go.await(5, TimeUnit.SECONDS);
+            return mockMvc.perform(post("/api/passenger/bookings")
+                            .header("Authorization", "Bearer " + p3Token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "rideId": %d,
+                                      "requestedSeats": 1,
+                                      "luggageBagsBooked": 1,
+                                      "rideOptionType": "SHARED_POOL",
+                                      "idempotencyKey": "race-last-p3"
+                                    }
+                                    """.formatted(eligibleRide.getId())))
+                    .andReturn().getResponse().getStatus();
+        });
+
+        assertTrue(ready.await(5, TimeUnit.SECONDS));
+        go.countDown();
+        int s1 = f1.get(10, TimeUnit.SECONDS);
+        int s2 = f2.get(10, TimeUnit.SECONDS);
+        pool.shutdownNow();
+
+        List<Integer> statuses = List.of(s1, s2);
+        assertEquals(1, statuses.stream().filter(s -> s == 201).count(), "Statuses were: " + statuses);
+        assertEquals(1, statuses.stream().filter(s -> s != 201).count(), "Statuses were: " + statuses);
+
+        Ride finalRide = rideRepository.findById(eligibleRide.getId()).orElseThrow();
+        assertEquals(0, finalRide.getAvailableSeats());
+        assertEquals(RideStatus.FULL, finalRide.getStatus());
+
+        // Invalid & missing ride IDs are safely rejected
+        mockMvc.perform(post("/api/passenger/bookings")
+                        .header("Authorization", "Bearer " + p1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rideId": 0,
+                                  "requestedSeats": 1,
+                                  "luggageBagsBooked": 0,
+                                  "rideOptionType": "SHARED_POOL",
+                                  "idempotencyKey": "invalid-ride-zero"
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/passenger/bookings")
+                        .header("Authorization", "Bearer " + p1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rideId": 999999,
+                                  "requestedSeats": 1,
+                                  "luggageBagsBooked": 0,
+                                  "rideOptionType": "SHARED_POOL",
+                                  "idempotencyKey": "missing-ride-999999"
+                                }
+                                """))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void multipleSharedPoolPassengersReserveSeatsIndependentlyWithAccurateSplitAndDriverVisibility() throws Exception {
+        String p1Token = registerPassengerAndGetToken("p.multi1@test.com", "+919800007001");
+        String p2Token = registerPassengerAndGetToken("p.multi2@test.com", "+919800007002");
+
+        MvcResult b1 = mockMvc.perform(post("/api/passenger/bookings")
+                        .header("Authorization", "Bearer " + p1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rideId": %d,
+                                  "requestedSeats": 1,
+                                  "luggageBagsBooked": 1,
+                                  "rideOptionType": "SHARED_POOL",
+                                  "idempotencyKey": "multi-shared-1"
+                                }
+                                """.formatted(eligibleRide.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.seatsBooked").value(1))
+                .andExpect(jsonPath("$.finalAmount").value(500.00))
+                .andExpect(jsonPath("$.advanceAmount").value(50.00))
+                .andExpect(jsonPath("$.remainingAmount").value(450.00))
+                .andReturn();
+
+        MvcResult b2 = mockMvc.perform(post("/api/passenger/bookings")
+                        .header("Authorization", "Bearer " + p2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "rideId": %d,
+                                  "requestedSeats": 2,
+                                  "luggageBagsBooked": 1,
+                                  "rideOptionType": "SHARED_POOL",
+                                  "idempotencyKey": "multi-shared-2"
+                                }
+                                """.formatted(eligibleRide.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.seatsBooked").value(2))
+                .andExpect(jsonPath("$.finalAmount").value(1000.00))
+                .andExpect(jsonPath("$.advanceAmount").value(100.00))
+                .andExpect(jsonPath("$.remainingAmount").value(900.00))
+                .andReturn();
+
+        Ride updated = rideRepository.findByIdWithDetails(eligibleRide.getId()).orElseThrow();
+        assertEquals(0, updated.getAvailableSeats());
+        assertEquals(RideStatus.FULL, updated.getStatus());
+
+        User driverUser = updated.getDriverProfile().getUser();
+        String driverToken = jwtService.generateAccessToken(driverUser);
+        mockMvc.perform(get("/api/driver/bookings")
+                        .header("Authorization", "Bearer " + driverToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
     }
 
     private String registerPassengerAndGetToken(String email, String phone) throws Exception {

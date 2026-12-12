@@ -150,12 +150,16 @@ public class CancellationAndRefundService {
         Refund saved = refundRepository.save(refund);
         Refund effective = saved != null ? saved : refund;
 
+        Long targetUserId = effective.getBooking() != null
+                ? effective.getBooking().getPassengerProfile().getUser().getId()
+                : effective.getRideRequest().getPassengerProfile().getUser().getId();
+
         adminActivityService.recordAction(
                 admin,
                 AdminActionType.REFUND_RETRIED,
                 "REFUND",
                 effective.getId(),
-                effective.getBooking().getPassengerProfile().getUser().getId(),
+                targetUserId,
                 previousStatus,
                 effective.getStatus().name(),
                 effective.getStatus() == RefundStatus.PROCESSED ? "Refund retry succeeded" : effective.getFailureReason()

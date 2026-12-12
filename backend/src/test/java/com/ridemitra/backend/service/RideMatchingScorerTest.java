@@ -23,6 +23,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -81,9 +82,11 @@ class RideMatchingScorerTest {
         assertTrue(scored.matchScore() >= 90.0 && scored.matchScore() <= 100.0);
         assertEquals(MatchQuality.EXACT, scored.matchQuality());
         assertFalse(scored.matchReasons().isEmpty());
-        assertEquals(35.0, scored.scoreBreakdown().destinationScore());
+        assertEquals(30.0, scored.scoreBreakdown().destinationScore());
         assertEquals(25.0, scored.scoreBreakdown().timeScore());
         assertEquals(10.0, scored.scoreBreakdown().pickupScore());
+        assertEquals(10.0, scored.scoreBreakdown().seatScore());
+        assertEquals(8.5, scored.scoreBreakdown().luggageScore()); // 7.0 base + 1.5 for 1 spare bag
     }
 
     @Test
@@ -104,7 +107,8 @@ class RideMatchingScorerTest {
 
         assertNull(scored.destinationDistanceKm());
         assertTrue(scored.matchScore() > 0.0 && scored.matchScore() <= 100.0);
-        assertEquals(5.0, scored.scoreBreakdown().preferenceAndRatingScore()); // 2.5 neutral vehicle + 2.5 neutral rating
+        assertEquals(3.5, scored.scoreBreakdown().driverRatingScore());
+        assertEquals(3.5, scored.scoreBreakdown().preferenceAndRatingScore());
     }
 
     @Test
@@ -133,6 +137,45 @@ class RideMatchingScorerTest {
                 .toList();
 
         assertEquals(601L, sorted.getFirst().ride().rideId());
+    }
+
+    @Test
+    void normalizesDestinationAliasesAndRejectsUnrelatedLocalities() {
+        Ride whitefieldRide = createRide(701L, "Whitefield, Bengaluru", "Karnataka", preferredDeparture, new BigDecimal("600.00"));
+        RideMatchRequest whiteFieldReq = new RideMatchRequest(
+                "BLR", "Terminal 2", null, null, null,
+                "White Field", "Bengaluru", null, null,
+                preferredDeparture, 20, 60, 15.0, 1, 1,
+                RideOptionType.SHARED_POOL, null, false, null, false, 15
+        );
+        assertNotEquals(
+                RideMatchingScorer.TextMatchLevel.UNRELATED,
+                scorer.evaluateDestinationTextSimilarity(whitefieldRide, whiteFieldReq)
+        );
+
+        Ride cpRide = createRide(702L, "Connaught Place", "New Delhi", preferredDeparture, new BigDecimal("500.00"));
+        RideMatchRequest cpReq = new RideMatchRequest(
+                "DEL", "Terminal 3", null, null, null,
+                "CP", "Central Delhi", null, null,
+                preferredDeparture, 20, 60, 15.0, 1, 1,
+                RideOptionType.SHARED_POOL, null, false, null, false, 15
+        );
+        assertEquals(
+                RideMatchingScorer.TextMatchLevel.EXACT_DESTINATION,
+                scorer.evaluateDestinationTextSimilarity(cpRide, cpReq)
+        );
+
+        Ride cyberCityRide = createRide(703L, "Cyber City", "Gurugram", preferredDeparture, new BigDecimal("500.00"));
+        RideMatchRequest eCityReq = new RideMatchRequest(
+                "BLR", "Terminal 1", null, null, null,
+                "Electronic City", "Bengaluru", null, null,
+                preferredDeparture, 20, 60, 15.0, 1, 1,
+                RideOptionType.SHARED_POOL, null, false, null, false, 15
+        );
+        assertEquals(
+                RideMatchingScorer.TextMatchLevel.UNRELATED,
+                scorer.evaluateDestinationTextSimilarity(cyberCityRide, eCityReq)
+        );
     }
 
     private Ride createRide(Long id, String dest, String locality, Instant depTime, BigDecimal fare) {

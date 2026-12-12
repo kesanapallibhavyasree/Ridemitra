@@ -10,5 +10,16 @@ public record RideMatchResponse(
         int alternativeCount,
         List<RideMatchItemResponse> matches,
         List<RideMatchItemResponse> alternatives,
-        String summaryMessage
-) {}
+        String summaryMessage,
+        List<String> noMatchReasons
+) {
+    public RideMatchResponse(
+            int exactMatchCount,
+            int alternativeCount,
+            List<RideMatchItemResponse> matches,
+            List<RideMatchItemResponse> alternatives,
+            String summaryMessage
+    ) {
+        this(exactMatchCount, alternativeCount, matches, alternatives, summaryMessage, List.of());
+    }
+}

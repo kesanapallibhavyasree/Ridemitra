@@ -106,6 +106,7 @@ fun DriverMainScreen(
 
     var flowMode by remember { mutableStateOf(DriverFlowMode.DASHBOARD) }
     var currentTab by remember { mutableStateOf<BottomNavItem>(BottomNavItem.DriverHome) }
+    var requestedSectionTab by remember { mutableStateOf(0) }
     var returnToReviewAfterEdit by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -291,13 +292,32 @@ fun DriverMainScreen(
                     DriverFlowMode.DASHBOARD -> {
                         when (currentTab) {
                             is BottomNavItem.DriverHome -> {
+                                val mappedIncomingRequests = driverState.availableRideRequests.map { r ->
+                                    DriverBookingRequest(
+                                        requestId = r.requestReference,
+                                        passengerPickup = "${r.sourceAirportCode} (${r.pickupTerminal}${r.pickupPillar?.let { " • $it" } ?: ""})",
+                                        destination = "${r.destinationName}, ${r.destinationLocality}",
+                                        distanceKm = r.estimatedDistanceKm ?: 0.0,
+                                        estimatedDurationMinutes = r.estimatedDurationMinutes ?: 0,
+                                        passengerCount = r.requestedSeats,
+                                        luggageSummary = "${r.requiredLuggageBags} bag(s)",
+                                        requestedDepartureTime = r.departureTime,
+                                        estimatedDriverPayout = r.driverEstimatedPayout,
+                                        platformCommission = 0.0,
+                                        rideType = if (r.rideOptionType == "SOLO_RIDE") RideOptionType.SOLO_RIDE else RideOptionType.SHARED_POOL,
+                                        isDemoRequest = false
+                                    )
+                                }
                                 DriverHomeScreen(
                                     application = application,
                                     earningsSummary = earningsSummary,
-                                    incomingRequests = emptyList(),
+                                    incomingRequests = mappedIncomingRequests,
                                     isOnline = isOnline,
                                     onToggleOnline = { driverViewModel.toggleAvailability(it) },
-                                    onViewRequests = { currentTab = BottomNavItem.DriverRequests },
+                                    onViewRequests = {
+                                        requestedSectionTab = 2
+                                        currentTab = BottomNavItem.DriverRequests
+                                    },
                                     onViewActiveRides = { currentTab = BottomNavItem.DriverActiveRides },
                                     onViewEarnings = { currentTab = BottomNavItem.DriverEarnings },
                                     onCheckVerificationStatus = { flowMode = DriverFlowMode.VERIFICATION_STATUS },
@@ -310,6 +330,9 @@ fun DriverMainScreen(
                                     rides = driverState.rides,
                                     rideBookingsMap = driverState.selectedRideBookings,
                                     allBookings = driverState.allBookings,
+                                    availableRideRequests = driverState.availableRideRequests,
+                                    processingRequestId = driverState.processingRequestId,
+                                    initialSectionTab = requestedSectionTab,
                                     isEligibleForBookings = isEligibleForBookings,
                                     isLoading = driverState.isLoading,
                                     isPublishing = driverState.isPublishingRide,
@@ -323,7 +346,15 @@ fun DriverMainScreen(
                                     onLoadBookings = { rideId -> driverViewModel.loadRideBookings(rideId) },
                                     onStartRide = { rideId -> driverViewModel.updateRideStatus(rideId, "IN_PROGRESS") },
                                     onCompleteRide = { rideId -> driverViewModel.updateRideStatus(rideId, "COMPLETED") },
-                                    onCancelRide = { rideId, reason -> driverViewModel.cancelRide(rideId, reason) }
+                                    onCancelRide = { rideId, reason -> driverViewModel.cancelRide(rideId, reason) },
+                                    onAcceptRideRequest = { requestId ->
+                                        driverViewModel.acceptRideRequest(requestId) {
+                                            requestedSectionTab = 1
+                                        }
+                                    },
+                                    onRejectRideRequest = { requestId, reason ->
+                                        driverViewModel.rejectRideRequest(requestId, reason)
+                                    }
                                 )
                             }
 

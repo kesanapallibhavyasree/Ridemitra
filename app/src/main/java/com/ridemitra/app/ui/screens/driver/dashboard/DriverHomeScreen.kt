@@ -550,11 +550,11 @@ fun DriverHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusBadge(
-                            text = "AIRPORT DISPATCH [DEMO DATA]",
+                            text = if (req.isDemoRequest) "AIRPORT DISPATCH [DEMO DATA]" else "AIRPORT DISPATCH",
                             variant = BadgeVariant.TEAL
                         )
                         Text(
-                            text = "₹${req.estimatedDriverPayout.toInt()} Payout [DEMO]",
+                            text = if (req.isDemoRequest) "₹${req.estimatedDriverPayout.toInt()} Payout [DEMO]" else "₹${req.estimatedDriverPayout.toInt()} Est. Payout",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PrimaryNavy

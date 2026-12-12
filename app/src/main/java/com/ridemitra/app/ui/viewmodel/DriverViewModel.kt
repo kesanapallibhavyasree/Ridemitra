@@ -8,12 +8,14 @@ import com.ridemitra.app.data.remote.api.DriverApi
 import com.ridemitra.app.data.remote.dto.CancelRideRequest
 import com.ridemitra.app.data.remote.dto.CreateRideRequest
 import com.ridemitra.app.data.remote.dto.DriverAvailabilityRequest
+import com.ridemitra.app.data.remote.dto.DriverAvailableRequestResponse
 import com.ridemitra.app.data.remote.dto.DriverBookingSummaryResponse
 import com.ridemitra.app.data.remote.dto.DriverLicenseRequest
 import com.ridemitra.app.data.remote.dto.DriverLicenseResponse
 import com.ridemitra.app.data.remote.dto.DriverProfileResponse
 import com.ridemitra.app.data.remote.dto.DriverRideResponse
 import com.ridemitra.app.data.remote.dto.DriverVerificationStatusResponse
+import com.ridemitra.app.data.remote.dto.RejectRideRequestPayload
 import com.ridemitra.app.data.remote.dto.UpdateDriverProfileRequest
 import com.ridemitra.app.data.remote.dto.UpdateRideSeatsRequest
 import com.ridemitra.app.data.remote.dto.UpdateRideStatusRequest
@@ -44,6 +46,8 @@ data class DriverUiState(
     val vehicle: VehicleResponse? = null,
     val rides: List<DriverRideResponse> = emptyList(),
     val allBookings: List<DriverBookingSummaryResponse> = emptyList(),
+    val availableRideRequests: List<DriverAvailableRequestResponse> = emptyList(),
+    val processingRequestId: Long? = null,
     val selectedRideBookings: Map<Long, List<DriverBookingSummaryResponse>> = emptyMap(),
     val isPublishingRide: Boolean = false,
     val errorMessage: String? = null,
@@ -158,6 +162,7 @@ class DriverViewModel(
             val vehicleRes = safeApiCall { driverApi.getVehicle() }
             val ridesRes = safeApiCall { driverApi.getRides(page = 0, size = 30) }
             val bookingsRes = safeApiCall { driverApi.getAllBookings(page = 0, size = 50) }
+            val requestsRes = safeApiCall { driverApi.getAvailableRideRequests() }
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
@@ -167,8 +172,70 @@ class DriverViewModel(
                 vehicle = (vehicleRes as? ApiResult.Success)?.data ?: _uiState.value.vehicle,
                 rides = (ridesRes as? ApiResult.Success)?.data?.content ?: _uiState.value.rides,
                 allBookings = (bookingsRes as? ApiResult.Success)?.data?.content ?: _uiState.value.allBookings,
+                availableRideRequests = (requestsRes as? ApiResult.Success)?.data ?: _uiState.value.availableRideRequests,
                 errorMessage = (profileRes as? ApiResult.Error)?.message
             )
+        }
+    }
+
+    fun refreshAvailableRequests() {
+        viewModelScope.launch {
+            when (val res = safeApiCall { driverApi.getAvailableRideRequests() }) {
+                is ApiResult.Success -> _uiState.value = _uiState.value.copy(availableRideRequests = res.data)
+                is ApiResult.Error -> _uiState.value = _uiState.value.copy(errorMessage = res.message)
+            }
+        }
+    }
+
+    fun acceptRideRequest(
+        requestId: Long,
+        onSuccess: (DriverBookingSummaryResponse) -> Unit = {}
+    ) {
+        if (_uiState.value.processingRequestId != null) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(processingRequestId = requestId, errorMessage = null)
+            when (val res = safeApiCall { driverApi.acceptRideRequest(requestId) }) {
+                is ApiResult.Success -> {
+                    val createdBooking = res.data
+                    _uiState.value = _uiState.value.copy(
+                        processingRequestId = null,
+                        availableRideRequests = _uiState.value.availableRideRequests.filterNot { it.rideRequestId == requestId },
+                        allBookings = listOf(createdBooking) + _uiState.value.allBookings,
+                        infoMessage = "Request accepted! Booking ${createdBooking.bookingReference} added to Bookings."
+                    )
+                    loadDriverData()
+                    onSuccess(createdBooking)
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        processingRequestId = null,
+                        errorMessage = res.message
+                    )
+                    refreshAvailableRequests()
+                }
+            }
+        }
+    }
+
+    fun rejectRideRequest(requestId: Long, reason: String? = null) {
+        if (_uiState.value.processingRequestId != null) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(processingRequestId = requestId, errorMessage = null)
+            when (val res = safeApiCall { driverApi.rejectRideRequest(requestId, RejectRideRequestPayload(reason)) }) {
+                is ApiResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        processingRequestId = null,
+                        availableRideRequests = _uiState.value.availableRideRequests.filterNot { it.rideRequestId == requestId },
+                        infoMessage = "Ride request declined."
+                    )
+                }
+                is ApiResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        processingRequestId = null,
+                        errorMessage = res.message
+                    )
+                }
+            }
         }
     }
 

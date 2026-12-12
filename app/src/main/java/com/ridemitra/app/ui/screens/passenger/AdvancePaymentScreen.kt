@@ -87,6 +87,7 @@ fun AdvancePaymentScreen(
     onPayLater: () -> Unit,
     onSearchRides: () -> Unit,
     onBackClick: () -> Unit,
+    isDriverAllocationRequest: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -107,7 +108,8 @@ fun AdvancePaymentScreen(
         (booking.status == "PENDING_PAYMENT" && remainingSeconds != null && remainingSeconds!! <= 0L)
     val isCancelled = booking.status == "CANCELLED"
     val isFailed = payment?.status == "FAILED"
-    val canPayAdvance = booking.status == "PENDING_PAYMENT" && !isExpired && !isInitiating && !isFailed
+    val canPayAdvance = (booking.status == "PENDING_PAYMENT" || booking.status == "DRIVER_ALLOCATION_PENDING") &&
+        !isExpired && !isInitiating && (!isFailed || isDriverAllocationRequest)
 
     val effectivePaymentStatus = when {
         isExpired -> "EXPIRED"
@@ -166,7 +168,11 @@ fun AdvancePaymentScreen(
                         )
                     }
                     Text(
-                        text = "No real UPI QR or card gateway is connected in this build. No real money is transferred, and no card numbers, CVV, or UPI PINs are stored. Booking confirmation occurs only after you tap Pay Test Advance.",
+                        text = if (isDriverAllocationRequest) {
+                            "SANDBOX / TEST PAYMENT • No real money is transferred. Paying the 10% advance keeps your request in DRIVER_ALLOCATION_PENDING until an eligible driver accepts (no driver is confirmed yet). Full 100% advance refund if no driver accepts before deadline."
+                        } else {
+                            "No real UPI QR or card gateway is connected in this build. No real money is transferred, and no card numbers, CVV, or UPI PINs are stored. Booking confirmation occurs only after you tap Pay Test Advance."
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = Color(0xFF92400E),
                             lineHeight = 16.sp,
@@ -195,7 +201,7 @@ fun AdvancePaymentScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Booking ${booking.bookingReference}",
+                                    text = if (isDriverAllocationRequest) "Request ${booking.bookingReference}" else "Booking ${booking.bookingReference}",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
                                         color = PrimaryNavy
@@ -210,7 +216,11 @@ fun AdvancePaymentScreen(
                     }
 
                     Text(
-                        text = "${booking.rideOptionType} • ${booking.seatsBooked} seat(s) & ${booking.luggageBagsBooked} bag(s) reserved",
+                        text = if (isDriverAllocationRequest) {
+                            "${booking.rideOptionType} • ${booking.seatsBooked} passenger(s) • ${booking.luggageBagsBooked} bag(s) • Driver allocated after payment"
+                        } else {
+                            "${booking.rideOptionType} • ${booking.seatsBooked} seat(s) & ${booking.luggageBagsBooked} bag(s) reserved"
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = RoyalBlue,
                             fontWeight = FontWeight.SemiBold
@@ -387,13 +397,15 @@ fun AdvancePaymentScreen(
                     )
                 }
 
-                RideMitraOutlinedButton(
-                    text = "Simulate Payment Failure (Test)",
-                    onClick = onSimulateFailure,
-                    enabled = !isInitiating && !isVerifying,
-                    borderColor = WarningAmber,
-                    textColor = Color(0xFFB45309)
-                )
+                if (!isDriverAllocationRequest) {
+                    RideMitraOutlinedButton(
+                        text = "Simulate Payment Failure (Test)",
+                        onClick = onSimulateFailure,
+                        enabled = !isInitiating && !isVerifying,
+                        borderColor = WarningAmber,
+                        textColor = Color(0xFFB45309)
+                    )
+                }
 
                 RideMitraOutlinedButton(
                     text = "Pay Later (Keep in My Rides)",
@@ -404,7 +416,7 @@ fun AdvancePaymentScreen(
                 )
 
                 RideMitraOutlinedButton(
-                    text = "Cancel Booking & Release Seats",
+                    text = if (isDriverAllocationRequest) "Cancel Ride Request" else "Cancel Booking & Release Seats",
                     onClick = { showCancelConfirmDialog = true },
                     enabled = !isVerifying,
                     borderColor = Color(0xFFFCA5A5),

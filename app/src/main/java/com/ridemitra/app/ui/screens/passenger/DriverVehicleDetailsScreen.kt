@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.ridemitra.app.data.remote.dto.PassengerRideSearchResponse
 import com.ridemitra.app.domain.model.Airport
 import com.ridemitra.app.domain.model.DriverVehicleInfo
@@ -156,7 +159,7 @@ fun DriverVehicleDetailsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = "${driverInfo.rating} • 1,240+ Airport Trips",
+                                        text = "${driverInfo.rating}★ • ${selectedRide?.driverCompletedRidesCount?.let { "$it Completed Rides" } ?: "Verified Airport Driver"}",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = TextSecondary,
                                             fontWeight = FontWeight.Medium,
@@ -311,6 +314,13 @@ fun DriverVehicleDetailsScreen(
             }
 
             if (selectedRide != null && fareEstimate != null) {
+                val istDep = try {
+                    DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a 'IST'")
+                        .withZone(ZoneId.of("Asia/Kolkata"))
+                        .format(Instant.parse(selectedRide.departureTime))
+                } catch (_: Exception) {
+                    selectedRide.departureTime
+                }
                 Spacer(modifier = Modifier.height(16.dp))
                 RideMitraCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -326,11 +336,19 @@ fun DriverVehicleDetailsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "${selectedRide.sourceAirportCode} (${selectedRide.pickupTerminal}) → ${selectedRide.destinationName}, ${selectedRide.destinationLocality}",
+                            text = "${airport.name} (${selectedRide.sourceAirportCode}) • ${selectedRide.pickupTerminal}${selectedRide.pickupPillar?.let { " • $it" } ?: ""}",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "Destination: ${selectedRide.destinationName}, ${selectedRide.destinationLocality}",
                             style = MaterialTheme.typography.bodySmall.copy(color = TextPrimary, fontWeight = FontWeight.Medium)
                         )
                         Text(
-                            text = "Seats available: ${selectedRide.availableSeats}/${selectedRide.totalOfferedSeats} • Luggage: ${selectedRide.availableLuggageBags} bags",
+                            text = "Departure: $istDep",
+                            style = MaterialTheme.typography.bodySmall.copy(color = RoyalBlue, fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "Seats available: ${selectedRide.availableSeats}/${selectedRide.totalOfferedSeats} • Luggage capacity: ${selectedRide.availableLuggageBags} bags",
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -347,13 +365,13 @@ fun DriverVehicleDetailsScreen(
                             )
                         } else {
                             Text(
-                                text = "Total Ride Fare: ${FareEstimate.formatCurrency(fareEstimate.totalSharedTripFare)} • Your Fare: ${FareEstimate.formatCurrency(fareEstimate.finalEstimatedFare)}",
+                                text = "Total Ride Fare: ${FareEstimate.formatCurrency(fareEstimate.totalSharedTripFare)} • Your Individual Fare: ${FareEstimate.formatCurrency(fareEstimate.finalEstimatedFare)}",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = PrimaryNavy)
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "10% Advance Now: ${FareEstimate.formatCurrency(fareEstimate.advanceDepositRequired)} • Remaining 90% at Drop: ${FareEstimate.formatCurrency(fareEstimate.remainingBalancePayable)}",
+                            text = "10% Advance Now: ${FareEstimate.formatCurrency(fareEstimate.advanceDepositRequired)} • Remaining 90%: ${FareEstimate.formatCurrency(fareEstimate.remainingBalancePayable)}",
                             style = MaterialTheme.typography.bodySmall.copy(color = SuccessGreen, fontWeight = FontWeight.SemiBold)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -362,6 +380,14 @@ fun DriverVehicleDetailsScreen(
                             style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
                         )
                     }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(16.dp))
+                RideMitraCard(modifier = Modifier.fillMaxWidth(), elevation = 2.dp) {
+                    Text(
+                        text = "No eligible scheduled ride selected. Go back and pick an available ride before booking.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFB45309), fontWeight = FontWeight.SemiBold)
+                    )
                 }
             }
 
@@ -385,14 +411,14 @@ fun DriverVehicleDetailsScreen(
                 ) {
                     CircularProgressIndicator(color = PrimaryNavy)
                 }
-            } else {
+            } else if (selectedRide != null && selectedRide.rideId > 0L) {
                 RideMitraButton(
-                    text = if (selectedRide != null) "Book Ride & Pay 10% Advance" else "Review Itemized Fare Breakdown",
+                    text = "PROCEED TO BOOK",
                     onClick = onProceedToFareBreakdown,
                     gradient = PrimaryGradient,
                     trailingIcon = Icons.AutoMirrored.Filled.ArrowForward
                 )
-                if (selectedRide != null && onViewItemizedFare != null) {
+                if (onViewItemizedFare != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                     RideMitraOutlinedButton(
                         text = "View Itemized Fare Breakdown",
@@ -401,6 +427,13 @@ fun DriverVehicleDetailsScreen(
                         textColor = RoyalBlue
                     )
                 }
+            } else {
+                RideMitraOutlinedButton(
+                    text = "Back to Matching Results",
+                    onClick = onBackClick,
+                    borderColor = RoyalBlue,
+                    textColor = RoyalBlue
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

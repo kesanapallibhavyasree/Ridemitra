@@ -4,7 +4,9 @@ import com.ridemitra.app.data.remote.dto.BookingCancellationResponse
 import com.ridemitra.app.data.remote.dto.BookingResponse
 import com.ridemitra.app.data.remote.dto.CancelBookingRequest
 import com.ridemitra.app.data.remote.dto.CreateBookingRequest
+import com.ridemitra.app.data.remote.dto.CreateRideRequestPayload
 import com.ridemitra.app.data.remote.dto.InitiatePaymentRequest
+import com.ridemitra.app.data.remote.dto.InitiateRideRequestPaymentPayload
 import com.ridemitra.app.data.remote.dto.PagedResponse
 import com.ridemitra.app.data.remote.dto.PassengerProfileResponse
 import com.ridemitra.app.data.remote.dto.PassengerRideSearchResponse
@@ -12,6 +14,8 @@ import com.ridemitra.app.data.remote.dto.PaymentResponse
 import com.ridemitra.app.data.remote.dto.RefundResponse
 import com.ridemitra.app.data.remote.dto.RideMatchRequest
 import com.ridemitra.app.data.remote.dto.RideMatchResponse
+import com.ridemitra.app.data.remote.dto.RideRequestCancellationResponse
+import com.ridemitra.app.data.remote.dto.RideRequestResponse
 import com.ridemitra.app.data.remote.dto.UpdatePassengerProfileRequest
 import com.ridemitra.app.data.remote.dto.VerifyPaymentRequest
 import retrofit2.http.Body
@@ -92,4 +96,33 @@ interface PassengerApi {
 
     @POST("api/passenger/payments/verify")
     suspend fun verifyPayment(@Body request: VerifyPaymentRequest): PaymentResponse
+
+    // Path 2: On-demand Ride Request & Allocation APIs
+    @POST("api/passenger/ride-requests")
+    suspend fun createRideRequest(@Body request: CreateRideRequestPayload): RideRequestResponse
+
+    @GET("api/passenger/ride-requests")
+    suspend fun getRideRequests(
+        @Query("status") status: String? = null,
+        @Query("page") page: Int = 0,
+        @Query("size") size: Int = 30
+    ): PagedResponse<RideRequestResponse>
+
+    @GET("api/passenger/ride-requests/{requestId}")
+    suspend fun getRideRequest(@Path("requestId") requestId: Long): RideRequestResponse
+
+    @POST("api/passenger/ride-requests/{requestId}/payments/initiate")
+    suspend fun initiateRideRequestAdvancePayment(
+        @Path("requestId") requestId: Long,
+        @Body request: InitiateRideRequestPaymentPayload
+    ): PaymentResponse
+
+    @POST("api/passenger/ride-requests/{requestId}/cancel")
+    suspend fun cancelRideRequest(
+        @Path("requestId") requestId: Long,
+        @Body request: CancelBookingRequest
+    ): RideRequestCancellationResponse
+
+    @GET("api/passenger/ride-requests/{requestId}/refund")
+    suspend fun getRideRequestRefund(@Path("requestId") requestId: Long): RefundResponse
 }

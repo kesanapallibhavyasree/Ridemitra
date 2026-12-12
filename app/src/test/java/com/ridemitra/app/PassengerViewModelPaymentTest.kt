@@ -2,8 +2,13 @@ package com.ridemitra.app
 
 import com.google.gson.Gson
 import com.ridemitra.app.data.remote.api.PassengerApi
+import com.ridemitra.app.domain.model.Airport
+import com.ridemitra.app.domain.model.Destination
 import com.ridemitra.app.domain.model.LuggageOption
 import com.ridemitra.app.domain.model.RideOptionType
+import com.ridemitra.app.domain.model.RidePreferences
+import com.ridemitra.app.domain.model.indianAirportsList
+import com.ridemitra.app.domain.pricing.AirportPricingEngine
 import com.ridemitra.app.navigation.Screen
 import com.ridemitra.app.ui.screens.passenger.PassengerSubScreen
 import com.ridemitra.app.ui.viewmodel.PassengerViewModel
@@ -386,6 +391,170 @@ class PassengerViewModelPaymentTest {
         assertEquals("BK-RM-7ED27437B1A4", state.bookings.first().bookingReference)
         assertEquals(25.0, state.refundsByBookingId[700L]!!.refundAmount, 0.01)
         assertEquals("PROCESSED", state.refundsByBookingId[700L]!!.status)
+    }
+
+    @Test
+    fun findMatchesDoesNotSilentlyFallbackToSearchRidesAndMapsNoMatchReasons() = runBlocking {
+        var sentMatchBody = ""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                recordedRequests.add("${request.method} $path")
+                return when {
+                    request.method == "POST" && path == "/api/passenger/matches" -> {
+                        sentMatchBody = request.body.readUtf8()
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "exactMatchCount": 0,
+                              "alternativeCount": 0,
+                              "matches": [],
+                              "alternatives": [],
+                              "summaryMessage": "No eligible scheduled rides matched BLR -> Whitefield.",
+                              "noMatchReasons": [
+                                "Destination incompatibility",
+                                "Driver verification unavailable"
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val viewModel = PassengerViewModel(passengerApi)
+        val latch = CountDownLatch(1)
+        val blrAirport = indianAirportsList.first { it.code == "BLR" }
+        val whitefieldDest = Destination(
+            name = "Whitefield",
+            locality = "Bengaluru",
+            distanceKm = 35.0,
+            estimatedDurationMinutes = 60,
+            airportCode = "BLR"
+        )
+        viewModel.findMatches(
+            airport = blrAirport,
+            terminal = "Terminal 2",
+            destination = whitefieldDest,
+            preferences = RidePreferences(
+                rideType = RideOptionType.SHARED_POOL,
+                passengerCount = 1,
+                luggage = LuggageOption.ONE_TROLLEY,
+                maxWaitingMinutes = 60,
+                customDepartureDate = "2027-01-15",
+                customDepartureTime = "14:30"
+            )
+        ) {
+            latch.countDown()
+        }
+
+        assertTrue(latch.await(3, TimeUnit.SECONDS))
+        assertEquals(listOf("POST /api/passenger/matches"), recordedRequests.toList())
+        assertTrue(sentMatchBody.contains("\"maxWaitingMinutes\":60"))
+        assertTrue(sentMatchBody.contains("\"includeAlternatives\":false"))
+        assertTrue(sentMatchBody.contains("2027-01-15T09:00:00Z"))
+        val state = viewModel.uiState.value
+        assertEquals(0, state.matchResponse?.exactMatchCount)
+        assertEquals(
+            listOf("Destination incompatibility", "Driver verification unavailable"),
+            state.matchResponse?.noMatchReasons
+        )
+    }
+
+    @Test
+    fun createPendingBookingRejectsInvalidRideIdWithoutApiCallAndReconcilesSharedAndSoloPricing() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                recordedRequests.add("${request.method} ${request.path}")
+                return MockResponse().setResponseCode(500)
+            }
+        }
+
+        val viewModel = PassengerViewModel(passengerApi)
+        var successInvoked = false
+        viewModel.createPendingBooking(
+            rideId = 0L,
+            requestedSeats = 1,
+            luggage = LuggageOption.ONE_TROLLEY,
+            rideType = RideOptionType.SHARED_POOL,
+            idempotencyKey = "bk-invalid-id"
+        ) {
+            successInvoked = true
+        }
+
+        assertFalse(successInvoked)
+        assertTrue(recordedRequests.isEmpty())
+        assertEquals(
+            "Invalid or missing ride selection. Please select an actual eligible ride.",
+            viewModel.uiState.value.errorMessage
+        )
+
+        // Exact ₹845.00 shared-split verification for 2 and 3 passengers with cent reconciliation
+        val exactSplit2 = AirportPricingEngine.calculateSharedSplit(845.0, 2)
+        assertEquals(422.50, exactSplit2.perPassengerFare, 0.001)
+        assertEquals(422.50, exactSplit2.lastPassengerAdjustedFare, 0.001)
+        assertEquals(42.25, exactSplit2.advancePerPassenger, 0.001)
+        assertEquals(380.25, exactSplit2.remainingPerPassenger, 0.001)
+        assertEquals(845.00, exactSplit2.reconciledSum, 0.001)
+
+        val exactSplit3 = AirportPricingEngine.calculateSharedSplit(845.0, 3)
+        assertEquals(281.67, exactSplit3.perPassengerFare, 0.001)
+        assertEquals(281.66, exactSplit3.lastPassengerAdjustedFare, 0.001)
+        assertEquals(28.17, exactSplit3.advancePerPassenger, 0.001)
+        assertEquals(253.50, exactSplit3.remainingPerPassenger, 0.001)
+        assertEquals(845.00, exactSplit3.reconciledSum, 0.001)
+
+        // Shared split reconciliation for 2 and 3 passengers sharing
+        val est2 = AirportPricingEngine.calculateFare(
+            distanceKm = 25.0,
+            durationMinutes = 40,
+            rideType = RideOptionType.SHARED_POOL,
+            passengerCount = 1,
+            airportTollFee = 120.0,
+            sharingPassengers = 2
+        )
+        assertEquals(
+            AirportPricingEngine.round2(est2.totalSharedTripFare / 2.0),
+            est2.finalEstimatedFare,
+            0.01
+        )
+        assertEquals(
+            AirportPricingEngine.round2(est2.finalEstimatedFare * 0.10),
+            est2.advanceDepositRequired,
+            0.01
+        )
+        assertEquals(
+            AirportPricingEngine.round2(est2.finalEstimatedFare - est2.advanceDepositRequired),
+            est2.remainingBalancePayable,
+            0.01
+        )
+
+        val est3 = AirportPricingEngine.calculateFare(
+            distanceKm = 25.0,
+            durationMinutes = 40,
+            rideType = RideOptionType.SHARED_POOL,
+            passengerCount = 1,
+            airportTollFee = 120.0,
+            sharingPassengers = 3
+        )
+        assertEquals(est2.totalSharedTripFare, est3.totalSharedTripFare, 0.01)
+        assertTrue(est3.finalEstimatedFare < est2.finalEstimatedFare)
+
+        // SOLO10 discount applied once on dedicated solo fare (not split)
+        val solo = AirportPricingEngine.calculateFare(
+            distanceKm = 25.0,
+            durationMinutes = 45,
+            rideType = RideOptionType.SOLO_RIDE,
+            passengerCount = 1,
+            airportTollFee = 120.0
+        )
+        assertTrue(solo.isSolo)
+        assertEquals(AirportPricingEngine.round2(solo.originalFare * 0.10), solo.discountAmount, 0.01)
+        assertEquals(AirportPricingEngine.round2(solo.originalFare - solo.discountAmount), solo.finalEstimatedFare, 0.01)
+        assertEquals(AirportPricingEngine.round2(solo.finalEstimatedFare * 0.10), solo.advanceDepositRequired, 0.01)
+        assertEquals(AirportPricingEngine.round2(solo.finalEstimatedFare - solo.advanceDepositRequired), solo.remainingBalancePayable, 0.01)
     }
 
     private fun bookingJson(status: String, paid: Double): String = """
